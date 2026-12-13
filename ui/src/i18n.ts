@@ -1,6 +1,11 @@
 import type en from '../../src/WPods/locales/en-US.json';
+import { portableLabels } from './portableLabels';
+import { micTestLabels } from './micTestLabels';
 
-export type LabelKey = keyof (typeof en)['labels'];
+export type LabelKey =
+  | keyof (typeof en)['labels']
+  | keyof typeof portableLabels.en
+  | keyof typeof micTestLabels.en;
 type Vars = Record<string, string | number>;
 type TextBinding = { node: Text; key: LabelKey };
 type AttrBinding = { el: Element; name: string; key: LabelKey };
@@ -85,7 +90,8 @@ export const setLabels = (
   rtl: boolean,
   onHyphenation: () => void,
 ): void => {
-  labels = next;
+  const language = lang.split('-')[0] === 'ko' ? 'ko' : 'en';
+  labels = { ...portableLabels[language], ...micTestLabels[language], ...next };
   labelsVersion++;
   root.lang = lang;
   root.dir = rtl ? 'rtl' : 'ltr';

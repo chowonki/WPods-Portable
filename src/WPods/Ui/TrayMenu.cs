@@ -64,7 +64,10 @@ internal static unsafe partial class TrayMenu
         try
         {
             AppendMenu(menu, MfString, Open, open);
-            AppendMenu(menu, MfString | (startupChecked ? MfChecked : 0), Startup, startup);
+            if (!Core.AppPaths.Portable)
+            {
+                AppendMenu(menu, MfString | (startupChecked ? MfChecked : 0), Startup, startup);
+            }
             AppendMenu(menu, MfSeparator, 0, null);
             AppendMenu(menu, MfString, Quit, quit);
             SetMenuDefaultItem(menu, Open, 0);

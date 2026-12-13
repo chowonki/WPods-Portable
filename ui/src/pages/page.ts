@@ -13,6 +13,7 @@ export type PageName =
   | 'pair'
   | 'enhancement'
   | 'micModes'
+  | 'micTest'
   | 'mixer'
   | 'hotkeys'
   | 'legal';

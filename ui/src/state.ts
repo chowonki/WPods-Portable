@@ -5,6 +5,7 @@ import type {
   Conn,
   Device,
   DeviceId,
+  Estimate,
   HostToMain,
   HotkeyAction,
   HotkeyItem,
@@ -15,6 +16,7 @@ import type {
   MicMode,
   MicSlot,
   MicStatus,
+  MicTest,
   Mixer,
   State,
   ToastId,
@@ -26,6 +28,7 @@ export type Section =
   | 'title'
   | 'hero'
   | 'menu'
+  | 'estimates'
   | 'nc'
   | 'mic'
   | 'features'
@@ -35,6 +38,7 @@ export type Section =
   | 'firstRun'
   | 'update'
   | 'mixer'
+  | 'micTest'
   | 'hotkeys';
 type Entry = Device & { capSet: Set<Capability> };
 
@@ -48,6 +52,7 @@ const DEVICE_SECTIONS: Section[] = [
   'page',
   'hero',
   'menu',
+  'estimates',
   'nc',
   'mic',
   'features',
@@ -61,11 +66,26 @@ const ALL_SECTIONS: Section[] = [
   'firstRun',
   'update',
   'mixer',
+  'micTest',
   'hotkeys',
 ];
 
+export const idleMicTest: MicTest = {
+  status: 'idle',
+  elapsedMs: 0,
+  durationMs: 0,
+  peakDb: -60,
+  maxDb: -60,
+  error: '',
+};
+
 export const store = {
   ready: false,
+  portable: false,
+  standalone: false,
+  setupAvailable: false,
+  linkedOutput: null as DeviceId | null,
+  estimates: [] as Estimate[],
   devices: [] as Entry[],
   byId: new Map<DeviceId, Entry>(),
   attached: null as DeviceId | null,
@@ -73,6 +93,7 @@ export const store = {
   state: null as State | null,
   stateCaps: new Set<Capability>(),
   mic: 'notActive' as MicStatus,
+  micTest: idleMicTest,
   startup: false,
   showCasePopup: true,
   firstRun: false,
@@ -210,6 +231,9 @@ const applyDevices = (devices: Device[], attached: DeviceId | null): void => {
   store.byId.clear();
   for (const d of devices) {
     const entry = { ...d, capSet: new Set(d.caps) };
+    if (store.standalone && !d.name.trim()) {
+      entry.name = d.model;
+    }
     if (disconnecting.has(d.id)) {
       if (MASKED.has(d.conn)) {
         entry.conn = 'notConnected';
@@ -274,6 +298,11 @@ export const apply = (msg: HostToMain): void => {
   const st = store.state;
   switch (msg.type) {
     case 'init':
+      store.portable = msg.portable === true;
+      store.standalone = store.portable && msg.standalone === true;
+      store.setupAvailable = msg.setupAvailable === true;
+      store.linkedOutput = msg.linkedOutput ?? null;
+      store.estimates = msg.estimates ?? [];
       store.startup = msg.startup;
       store.showCasePopup = msg.showCasePopup;
       store.firstRun = msg.firstRun;
@@ -294,6 +323,7 @@ export const apply = (msg: HostToMain): void => {
       store.micLoading.mode = null;
       store.micLoading.enhancement = null;
       store.mic = msg.mic;
+      store.micTest = idleMicTest;
       store.attached = msg.attached;
       store.selected = msg.selected ?? msg.attached;
       applyDevices(msg.devices, msg.attached);
@@ -306,6 +336,8 @@ export const apply = (msg: HostToMain): void => {
       mark(...ALL_SECTIONS);
       break;
     case 'devices':
+      store.linkedOutput = msg.linkedOutput ?? null;
+      store.estimates = msg.estimates ?? [];
       applyDevices(msg.devices, msg.attached);
       break;
     case 'state':
@@ -376,6 +408,17 @@ export const apply = (msg: HostToMain): void => {
     case 'micStage':
       store.micLoading[msg.slot] = msg.state === 'loading' ? msg.id : null;
       mark('mic');
+      break;
+    case 'micTest':
+      store.micTest = msg;
+      mark('micTest');
+      break;
+    case 'visibility':
+      // The native host stops and clears the sample while the window is hidden.
+      if (!msg.visible) {
+        store.micTest = idleMicTest;
+        mark('micTest');
+      }
       break;
     case 'mixer':
       store.mixer = msg.mixer;

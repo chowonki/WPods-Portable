@@ -56,6 +56,15 @@ const VK_F13 = 0x7c;
 const VK_F24 = 0x87;
 // Shift, Ctrl, Alt, left and right Win.
 const MODIFIER_KEYS = new Set([0x10, 0x11, 0x12, 0x5b, 0x5c]);
+const STANDALONE_ACTIONS = new Set<HotkeyAction>([
+  'connection.on',
+  'connection.off',
+  'window.toggle',
+  'mixer.on',
+  'mixer.off',
+  'lowLatency.on',
+  'lowLatency.off',
+]);
 
 const toggle = (
   title: LabelKey,
@@ -203,7 +212,7 @@ export const createHotkeys = (ctx: Ctx): Page => {
   const sounds = createSwitchRow({
     id: 'hkSoundsTitle',
     title: 'hotkeys.sounds',
-    desc: 'hotkeys.soundsDesc',
+    desc: store.standalone ? 'portable.cue' : 'hotkeys.soundsDesc',
     onChange: (value) => {
       store.hotkeySounds = value;
       post({ type: 'setHotkeySounds', value });
@@ -410,6 +419,12 @@ export const createHotkeys = (ctx: Ctx): Page => {
     </div>
   ) as HTMLDivElement;
   for (const def of GROUPS) {
+    const available = store.standalone
+      ? def.rows.filter((r) => STANDALONE_ACTIONS.has(r.action))
+      : def.rows;
+    if (available.length === 0) {
+      continue;
+    }
     let list!: HTMLDivElement;
     const section = (
       <section class="wp-group">
@@ -421,7 +436,7 @@ export const createHotkeys = (ctx: Ctx): Page => {
       section.append(<p class="wp-group__foot" l:text={def.foot} />);
     }
     const rows: Row[] = [];
-    for (const r of def.rows) {
+    for (const r of available) {
       const row = createRow(r);
       rows.push(row);
       list.append(row.el);

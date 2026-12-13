@@ -63,6 +63,23 @@ internal static class Proximity
         return (output[13] << 16 | output[14] << 8 | output[15]) == (int)(address & 0xFFFFFF);
     }
 
+    /// <summary>Approximate levels in 10% steps. The clear fields do not establish which pair sent the advert.</summary>
+    public static PodBatteries ReadEstimates(ReadOnlySpan<byte> data, bool single)
+    {
+        int low = data[6] & 0x0F;
+        int high = data[6] >> 4;
+        int flags = data[7] >> 4;
+        if (single)
+        {
+            return new PodBatteries(default, default, default, FromNibble(low, (flags & 1) != 0));
+        }
+        bool leftFirst = (data[5] & 0x20) != 0;
+        Battery left = FromNibble(leftFirst ? low : high, (flags & (leftFirst ? 1 : 2)) != 0);
+        Battery right = FromNibble(leftFirst ? high : low, (flags & (leftFirst ? 2 : 1)) != 0);
+        Battery @case = FromNibble(data[7] & 0x0F, (flags & 4) != 0);
+        return new PodBatteries(left, right, @case, default);
+    }
+
     /// <summary>
     /// Exact levels from the encrypted payload when they confirm the clear nibbles (x10, within 10 %): no level
     /// disagrees and at least one agrees. Else null (tampered or not from this pair). A decrypted level that is neither
@@ -70,16 +87,12 @@ internal static class Proximity
     /// </summary>
     public static PodBatteries? ReadBatteries(ReadOnlySpan<byte> data, Aes encKey, bool single, in PodBatteries previous)
     {
-        bool leftFirst = (data[5] & 0x20) != 0;
-        int low = data[6] & 0x0F;
-        int high = data[6] >> 4;
-        int flags = data[7] >> 4;
+        PodBatteries clear = ReadEstimates(data, single);
         Span<byte> plain = stackalloc byte[16];
         encKey.DecryptEcb(data[11..], plain, PaddingMode.None);
 
         if (single)
         {
-            Battery clearHeadphone = FromNibble(low, (flags & 1) != 0);
             Battery headphone = previous.Headphone;
             for (int i = 1; i <= 3; i++)
             {
@@ -89,20 +102,18 @@ internal static class Proximity
                     break;
                 }
             }
-            return Agree(clearHeadphone, headphone) == true ? new PodBatteries(default, default, default, headphone) : null;
+            return Agree(clear.Headphone, headphone) == true ? new PodBatteries(default, default, default, headphone) : null;
         }
 
-        Battery clearLeft = FromNibble(leftFirst ? low : high, (flags & (leftFirst ? 1 : 2)) != 0);
-        Battery clearRight = FromNibble(leftFirst ? high : low, (flags & (leftFirst ? 2 : 1)) != 0);
-        Battery clearCase = FromNibble(data[7] & 0x0F, (flags & 4) != 0);
+        bool leftFirst = (data[5] & 0x20) != 0;
         Battery left = FromLevel(plain[leftFirst ? 1 : 2], previous.Left);
         Battery right = FromLevel(plain[leftFirst ? 2 : 1], previous.Right);
         Battery @case = FromLevel(plain[3], previous.Case);
-        bool? l = Agree(clearLeft, left);
-        bool? r = Agree(clearRight, right);
-        bool? c = Agree(clearCase, @case);
+        bool? l = Agree(clear.Left, left);
+        bool? r = Agree(clear.Right, right);
+        bool? c = Agree(clear.Case, @case);
         bool decrypted = l != false && r != false && c != false && (l == true || r == true || c == true);
-        return decrypted ?new PodBatteries(left, right, @case, default) : null;
+        return decrypted ? new PodBatteries(left, right, @case, default) : null;
     }
 
     private static Battery FromNibble(int nibble, bool charging) =>

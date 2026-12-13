@@ -14,11 +14,19 @@
     <WebView2NeverCopyLoaderDllToOutputDirectory>true</WebView2NeverCopyLoaderDllToOutputDirectory>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(PortableBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);WPODS_PORTABLE</DefineConstants>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <SelfContained>true</SelfContained>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
   <ItemGroup>
+    <AssemblyMetadata Include="SupportSha256" Value="$(SupportSha256)" Condition="'$(PortableBuild)' == 'true'" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(PortableBuild)' != 'true'">
     <Content Include="..\..\.build\native\bin\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\.build\native\bin\DeepFilterNet3_onnx.tar.gz" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- Mic mode models, downloaded (native\fetch-models.ps1) -->
@@ -33,6 +41,9 @@
     <Content Include="..\..\.build\native\bin\models\gtcrn_simple.onnx" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- Exported (native\export-models.ps1, run by build.ps1 when missing) -->
     <Content Include="..\..\.build\native\bin\models\nsnet2_48k.onnx" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Condition="'$(PortableBuild)' == 'true'" Include="..\..\.build\native\bin\wpods_native.dll" Link="wpods_native.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="web\**" CopyToOutputDirectory="PreserveNewest" />

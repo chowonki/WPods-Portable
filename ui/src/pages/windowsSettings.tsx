@@ -10,6 +10,30 @@ import { capsOf, current, live, store, updateText } from '../state';
 import { getTheme, getUseAccent, setThemePrefs } from '../theme';
 import type { Ctx, Page } from './page';
 
+export const createThemeControl = () => createSegmented<Theme>({
+  name: 'theme',
+  legend: 'windows.theme',
+  items: [
+    { value: 'light', label: 'windows.themeLight' },
+    { value: 'dark', label: 'windows.themeDark' },
+    { value: 'auto', label: 'windows.themeAuto' },
+  ],
+  onChange: (value) => {
+    setThemePrefs({ theme: value });
+    post({ type: 'setTheme', theme: value });
+  },
+});
+
+export const createAccentControl = () => createSwitchRow({
+  id: 'accentTitle',
+  title: 'windows.accent',
+  desc: 'windows.accentDesc',
+  onChange: (value) => {
+    setThemePrefs({ useAccent: value });
+    post({ type: 'setAccent', value });
+  },
+});
+
 export const createWindowsSettings = (ctx: Ctx): Page => {
   const hostToggle =
     (name: 'disableHandsFree' | 'lowLatency' | 'lowLatencyMic' | 'hdVoice') =>
@@ -103,15 +127,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
       post({ type: 'setCasePopup', value });
     },
   });
-  const accent = createSwitchRow({
-    id: 'accentTitle',
-    title: 'windows.accent',
-    desc: 'windows.accentDesc',
-    onChange: (value) => {
-      setThemePrefs({ useAccent: value });
-      post({ type: 'setAccent', value });
-    },
-  });
+  const accent = createAccentControl();
   const autoUpdate = createSwitchRow({
     id: 'autoUpdateTitle',
     title: 'update.auto',
@@ -124,19 +140,8 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
   let versionText!: HTMLSpanElement;
   let updateStatus!: HTMLSpanElement;
   let updateBtn!: HTMLButtonElement;
-  const theme = createSegmented<Theme>({
-    name: 'theme',
-    legend: 'windows.theme',
-    items: [
-      { value: 'light', label: 'windows.themeLight' },
-      { value: 'dark', label: 'windows.themeDark' },
-      { value: 'auto', label: 'windows.themeAuto' },
-    ],
-    onChange: (value) => {
-      setThemePrefs({ theme: value });
-      post({ type: 'setTheme', theme: value });
-    },
-  });
+  let updateGroup!: HTMLElement;
+  const theme = createThemeControl();
 
   const el = (
     <div class="wp-page">
@@ -231,7 +236,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
           {accent.row}
         </div>
       </section>
-      <section class="wp-group">
+      <section class="wp-group" ref={updateGroup}>
         <h2 class="wp-group__title" l:text="update.title" />
         <div class="wp-list">
           <div class="wp-row">
@@ -257,6 +262,8 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
       </section>
     </div>
   ) as HTMLDivElement;
+  setHidden(startup.row, store.portable);
+  setHidden(updateGroup, store.portable);
 
   const renderHost = (row: SwitchRow, on: boolean, locked: boolean): void => {
     setChecked(row.input, on);

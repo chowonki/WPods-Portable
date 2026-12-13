@@ -16,10 +16,12 @@ import { createHotkeys } from './pages/hotkeys';
 import { createLanguage } from './pages/language';
 import { createLegal } from './pages/legal';
 import { createMicModes } from './pages/micModes';
+import { createMicTest } from './pages/micTest';
 import { createMixer } from './pages/mixer';
 import type { Ctx, Page, PageName } from './pages/page';
 import { createPairGuide } from './pages/pairGuide';
 import { createRestartNeeded } from './pages/restartNeeded';
+import { createStandalone } from './pages/standalone';
 import { createWindowsSettings } from './pages/windowsSettings';
 import type { HostToMain } from './protocol';
 import { apply, current, dirty, mark, type Section, store } from './state';
@@ -36,7 +38,11 @@ const ROUTES: Record<PageName, Route> = {
   empty: { create: createEmpty, title: null, parent: null },
   unsupported: { create: createUnsupported, title: null, parent: null },
   restartNeeded: { create: createRestartNeeded, title: null, parent: null },
-  home: { create: createHome, title: null, parent: null },
+  home: {
+    create: (ctx) => store.standalone ? createStandalone(ctx) : createHome(ctx),
+    title: null,
+    parent: null,
+  },
   controls: { create: createControls, title: 'controls.title', parent: 'home' },
   hearing: { create: createHearing, title: 'hearing.title', parent: 'home' },
   windows: {
@@ -52,6 +58,7 @@ const ROUTES: Record<PageName, Route> = {
     parent: 'home',
   },
   micModes: { create: createMicModes, title: 'mic.modes', parent: 'windows' },
+  micTest: { create: createMicTest, title: 'test.title', parent: 'home' },
   mixer: { create: createMixer, title: 'mixer.title', parent: 'windows' },
   hotkeys: { create: createHotkeys, title: 'hotkeys.title', parent: 'windows' },
   legal: { create: createLegal, title: 'legal.title', parent: 'home' },
@@ -80,7 +87,7 @@ const back = (): void => {
   if (!shown) {
     return;
   }
-  requested = ROUTES[shown].parent ?? 'home';
+  requested = store.standalone ? 'home' : (ROUTES[shown].parent ?? 'home');
   navDir = -1;
   ctx.update('page');
 };
@@ -90,6 +97,7 @@ let fitted = 0;
 let backBtn!: HTMLButtonElement;
 let pageTitle!: HTMLSpanElement;
 let appTitle!: HTMLDivElement;
+let portableTitle!: HTMLSpanElement;
 let body!: HTMLDivElement;
 let announce!: HTMLDivElement;
 const toast = createToast((action, id) => {
@@ -134,6 +142,7 @@ const shell = (
       <div class="wp-titlebar__app" ref={appTitle}>
         <Glyph name="pair" />
         <span class="t-caption-strong" l:text="app.name" />
+        <span class="t-caption-strong wp-portable-title" hidden ref={portableTitle}>Portable</span>
       </div>
       <div class="wp-titlebar__caps">
         <button
@@ -188,27 +197,30 @@ const renderTitle = (): void => {
   setHidden(backBtn, !key);
   setHidden(pageTitle, !key);
   setHidden(appTitle, !!key);
+  setHidden(portableTitle, !store.portable);
   if (key) {
     setText(pageTitle, t(key));
   }
 };
 
 const renderPage = (): void => {
-  // An adapter WPods can't use leaves only its own page, the language page and the legal page.
+  // A Windows microphone can be tested without paired AirPods or a USB Bluetooth adapter.
   const top: PageName =
     requested === 'legal'
       ? 'legal'
       : store.firstRun
         ? 'firstRun'
-        : store.restartPending
-          ? 'restartNeeded'
-          : store.adapterUnsupported
-            ? requested === 'language'
-              ? 'language'
-              : 'unsupported'
-            : store.devices.length === 0
-              ? 'empty'
-              : requested;
+        : store.standalone || requested === 'micTest'
+          ? requested
+          : store.restartPending
+            ? 'restartNeeded'
+            : store.adapterUnsupported
+              ? requested === 'language'
+                ? 'language'
+                : 'unsupported'
+              : store.devices.length === 0
+                ? 'empty'
+                : requested;
   if (
     top === 'firstRun' ||
     top === 'empty' ||
@@ -297,10 +309,12 @@ const render = (): void => {
   }
   if (
     shown &&
-    (current() ||
+    (store.standalone ||
+      current() ||
       shown === 'firstRun' ||
       shown === 'empty' ||
       shown === 'unsupported' ||
+      shown === 'micTest' ||
       shown === 'language')
   ) {
     for (const [section, run] of pageOf(shown).renders) {

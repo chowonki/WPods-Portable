@@ -194,6 +194,10 @@ public sealed class MicPipeline
         _handsFreePoll = new Timer(static s => ((MicPipeline)s!).OnHandsFreePoll(), this, Timeout.Infinite, Timeout.Infinite);
         _micNameFallback = new Timer(static s => ((MicPipeline)s!).SetMicDevice(allowPairName: true), this, Timeout.Infinite, Timeout.Infinite);
         _mic = new VirtualMic(OnCaptureChanged);
+        if (AppPaths.Standalone)
+        {
+            return;
+        }
         new Thread(RunMicThread) { IsBackground = true, Name = "mic" }.Start();
         connections.Attached += OnAttached;
         connections.Detached += OnDetached;

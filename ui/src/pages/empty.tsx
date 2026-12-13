@@ -3,10 +3,12 @@ import { bindAttr } from '../i18n';
 import { Art, Icon } from '../icons';
 import { post } from '../host';
 import { LegalFoot } from './legal';
+import { micTestNav } from './micTest';
 import type { Ctx, Page } from './page';
 
 export const createEmpty = (ctx: Ctx): Page => {
   const legal = LegalFoot(ctx);
+  const test = micTestNav(ctx);
   const art = Art({ model: 'empty', class: 'wp-empty__art' });
   bindAttr(art, 'aria-label', 'art.empty');
   const el = (
@@ -29,9 +31,10 @@ export const createEmpty = (ctx: Ctx): Page => {
         </div>
         <PairSteps />
       </div>
+      <div class="wp-list">{test}</div>
       {legal.el}
     </div>
   ) as HTMLDivElement;
 
-  return { el, sections: {}, returnFocus: () => legal.link };
+  return { el, sections: {}, returnFocus: (from) => from === 'micTest' ? test : legal.link };
 };

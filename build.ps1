@@ -34,6 +34,14 @@ if (-not $SkipNative) {
         @{ Script = 'native\export-models.ps1'; Outputs = 'models\nsnet2_48k.onnx' }
     )
     foreach ($step in $native) {
+        if ($step.Script -eq 'native\build-helper.ps1' -and (Test-Path "$nativeBin\wpods_native.dll")) {
+            # The managed volume controller needs the matching helper export after upgrades.
+            $built = (Get-Item "$nativeBin\wpods_native.dll").LastWriteTimeUtc
+            if (Get-ChildItem "$root\native\helper" -File | Where-Object { $_.LastWriteTimeUtc -gt $built }) {
+                Invoke-Script $step.Script
+                continue
+            }
+        }
         foreach ($output in $step.Outputs) {
             if (-not (Test-Path (Join-Path $nativeBin $output))) {
                 Invoke-Script $step.Script

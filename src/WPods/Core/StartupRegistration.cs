@@ -10,6 +10,10 @@ public static class StartupRegistration
 
     public static bool IsEnabled()
     {
+        if (AppPaths.Portable)
+        {
+            return false;
+        }
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey);
         return key?.GetValue(ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string command
             && command.Contains(Environment.ProcessPath!, StringComparison.OrdinalIgnoreCase);
@@ -17,6 +21,10 @@ public static class StartupRegistration
 
     public static void SetEnabled(bool enabled)
     {
+        if (AppPaths.Portable)
+        {
+            return;
+        }
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
         if (enabled)
         {

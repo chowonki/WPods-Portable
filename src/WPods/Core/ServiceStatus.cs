@@ -167,7 +167,7 @@ internal sealed class ServiceStatus : IDisposable
             _pipe = pipe;
         }
         // Once per app run: lets the service install an already downloaded update.
-        if (!_announced)
+        if (!_announced && !AppPaths.Portable)
         {
             _announced = true;
             Send([ServicePipes.AppStartedMessage], "app started");
@@ -198,6 +198,10 @@ internal sealed class ServiceStatus : IDisposable
                 }
                 if (buffer[0] == ServicePipes.UpdateInfoMessage && count >= 3)
                 {
+                    if (AppPaths.Portable)
+                    {
+                        continue;
+                    }
                     string[] f = Encoding.UTF8.GetString(buffer, 3, count - 3).Split('\0');
                     var info = new UpdateInfo((UpdateStatus)buffer[1], (buffer[2] & 1) != 0, (buffer[2] & 2) != 0,
                         f.Length > 0 ? f[0] : "", f.Length > 1 ? f[1] : "", f.Length > 2 ? f[2] : "", f.Length > 3 ? f[3] : "");

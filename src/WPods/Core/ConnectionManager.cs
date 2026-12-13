@@ -75,6 +75,56 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     public ulong LastUsed => Settings.LastUsed;
 
+    private ulong _linkedOutput;
+    public ulong LinkedOutput => Volatile.Read(ref _linkedOutput);
+    public event Action<ulong>? LinkedOutputChanged;
+
+    private void SetLinkedOutput(ulong address)
+    {
+        if (LinkedOutput == address)
+        {
+            return;
+        }
+        Volatile.Write(ref _linkedOutput, address);
+        if (address != 0)
+        {
+            try { Settings.LastUsed = address; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn("conn", $"last output not saved: {e.Message}");
+            }
+        }
+        LinkedOutputChanged?.Invoke(address);
+        DevicesChanged?.Invoke();
+    }
+
+    // The audio mixer only follows a paired AirPods endpoint, never a default speaker.
+    private void RefreshLinkedOutput() => _ = Task.Run(async () =>
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+            ulong fallback = _link.IsUp(LinkedOutput) ? LinkedOutput : _link.FirstUp();
+            foreach (LinkDevice d in _link.Snapshot())
+            {
+                if (d.Up && DefaultOutputWatcher.wpn_audio_is_default_output(d.Address) == 1)
+                {
+                    SetLinkedOutput(d.Address);
+                    return;
+                }
+            }
+            SetLinkedOutput(fallback);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    });
+
     /// <summary>A session was opened; raised before it reads its first packet, so subscribers miss nothing.</summary>
     public event Action<AapSession>? Attached;
 
@@ -105,6 +155,12 @@ public sealed class ConnectionManager : IAsyncDisposable
         _link.LinkChanged += OnLinkChanged;
         _link.DevicesChanged += OnLinkDevicesChanged;
         _link.Start();
+        if (AppPaths.Standalone)
+        {
+            DevicesChanged?.Invoke();
+            RefreshLinkedOutput();
+            return;
+        }
         CheckPairings();
         SeedHostSettings();
         // The initial enumeration raises no events; subscribers created before Start need the first list.
@@ -122,6 +178,10 @@ public sealed class ConnectionManager : IAsyncDisposable
             string? modelNumber = (attached ? session!.State.ModelNumber : null) ?? Settings.GetModel(device.Address)?.Number
                 ?? Models.ModelNumberOf(device.ProductId);
             string name = attached ? session!.State.Name ?? device.Name : device.Name;
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                name = (Models.FromModelNumber(modelNumber) ?? Models.Unknown).Name;
+            }
             DeviceCapabilities capabilities = attached
                 ? session!.State.Capabilities
                 : Settings.GetCapabilities(device.Address) | (Models.FromModelNumber(modelNumber)?.Capabilities ?? DeviceCapabilities.None);
@@ -138,6 +198,10 @@ public sealed class ConnectionManager : IAsyncDisposable
     /// </summary>
     public async Task<bool> ConnectAsync(ulong address)
     {
+        if (AppPaths.Standalone)
+        {
+            return _link.IsUp(address);
+        }
         Log.Info("conn", $"ConnectAsync {Mac.Format(address)}: waiting for gate");
         long waitStart = Environment.TickCount64;
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -179,7 +243,14 @@ public sealed class ConnectionManager : IAsyncDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!_disposed)
+            if (AppPaths.Standalone)
+            {
+                if (!_disposed && _link.IsUp(address))
+                {
+                    SetLinkedOutput(address);
+                }
+            }
+            else if (!_disposed)
             {
                 await FollowLocked(address, "default output changed").ConfigureAwait(false);
             }
@@ -204,6 +275,40 @@ public sealed class ConnectionManager : IAsyncDisposable
         finally
         {
             done.TrySetResult();
+        }
+    }
+
+    /// <summary>In standalone mode the Windows link is the whole connection. Confirm it actually went down.</summary>
+    internal async Task<bool> DisconnectLinkAsync(ulong address)
+    {
+        if (!AppPaths.Standalone || !_link.IsUp(address))
+        {
+            return false;
+        }
+        Task down = WaitForLinkDown(address);
+        try
+        {
+            int hr = await Task.Run(() => Native.wpn_bt_disconnect_audio(address)).ConfigureAwait(false);
+            if (hr >= 0)
+            {
+                try
+                {
+                    await down.WaitAsync(DisconnectTimeout).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // A link event can be missed across a sleep/wake cycle.
+                    _link.Recheck(address);
+                }
+            }
+            return !_link.IsUp(address);
+        }
+        finally
+        {
+            lock (_idleLock)
+            {
+                _linkDownWaits.Remove(address);
+            }
         }
     }
 
@@ -343,6 +448,7 @@ public sealed class ConnectionManager : IAsyncDisposable
         try
         {
             _disposed = true;
+            SetLinkedOutput(0);
             _retries.Clear();
             _retrying.Clear();
             if (_session is not null)
@@ -360,6 +466,11 @@ public sealed class ConnectionManager : IAsyncDisposable
     private void OnLinkDevicesChanged()
     {
         DevicesChanged?.Invoke();
+        if (AppPaths.Standalone)
+        {
+            RefreshLinkedOutput();
+            return;
+        }
         _ = Task.Run(() =>
         {
             SeedHostSettings();
@@ -372,6 +483,11 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     private void SeedHostSettings()
     {
+        if (AppPaths.Portable)
+        {
+            // Read the actual profile on attach, when Windows can query it, off the UI thread.
+            return;
+        }
         foreach (LinkDevice device in _link.Snapshot())
         {
             SeedHostSettings(device.Address, Settings.GetModel(device.Address)?.Number ?? Models.ModelNumberOf(device.ProductId));
@@ -382,13 +498,31 @@ public sealed class ConnectionManager : IAsyncDisposable
     // mic starts in Wide Spectrum.
     private void SeedHostSettings(ulong address, string? modelNumber)
     {
-        if (Models.HasStereoMic(modelNumber))
+        bool stereo = Models.HasStereoMic(modelNumber);
+        if (stereo && !AppPaths.Portable)
         {
             return;
         }
         try
         {
-            Settings.SetIfMissing(address, HostSettings.Default with { DisableHandsFree = false, MicMode = MicMode.WideSpectrum });
+            // In service client mode reflect Windows' current Hands-Free setting on every attach.
+            if (AppPaths.Portable)
+            {
+                HostSettings previous = Settings.Get(address);
+                HostSettings initial = ReferenceEquals(previous, HostSettings.Default) && !stereo
+                    ? previous with { MicMode = MicMode.WideSpectrum } : previous;
+                HostSettings next = initial with { DisableHandsFree = !HandsFree.IsEnabled(address) };
+                if (next != previous)
+                {
+                    Settings.Set(address, next);
+                }
+                return;
+            }
+            Settings.SetIfMissing(address, HostSettings.Default with
+            {
+                DisableHandsFree = false,
+                MicMode = MicMode.WideSpectrum,
+            });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -445,7 +579,14 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
         LinkChanged?.Invoke(address, up);
         DevicesChanged?.Invoke();
-        _ = Task.Run(() => OnLinkAsync(address));
+        if (!AppPaths.Standalone)
+        {
+            _ = Task.Run(() => OnLinkAsync(address));
+        }
+        else
+        {
+            RefreshLinkedOutput();
+        }
     }
 
     // Re-reads the current link state rather than trusting event order. address 0 = startup.
@@ -882,6 +1023,11 @@ public sealed class ConnectionManager : IAsyncDisposable
         HostSettings settings = Settings.Get(address);
         bool hdVoice = HdVoiceOn(address, settings);
         HdVoiceChanged?.Invoke(address, hdVoice);
+        if (AppPaths.Portable)
+        {
+            // Only an explicit UI change should write a Windows profile from the portable client.
+            return;
+        }
         bool disable = settings.DisableHandsFree || hdVoice;
         try
         {

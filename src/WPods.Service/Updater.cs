@@ -28,6 +28,23 @@ internal enum UpdateStatus : byte
 /// </summary>
 internal sealed class Updater : IDisposable
 {
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WPods", "updates");
+
+#if WPODS_PORTABLE_SERVICE
+    // The standalone support MSI has no app to launch. Omit the network, staging and Setup code entirely,
+    // while keeping the existing status pipe and protection of the common data directory.
+    public Updater(Action changed) { }
+    public static Version Current { get; } = new(typeof(Updater).Assembly.GetName().Version!.ToString(3));
+    public static bool Auto => false;
+    public (UpdateStatus, bool, bool, Version?, string?, string) State => (UpdateStatus.Idle, false, false, null, null, "");
+    public static bool InstallStagedAtStart(Action failed) => false;
+    public static void RelaunchApp() { }
+    public void SetAuto(bool on) { }
+    public void CheckNow() { }
+    public void UpdateNow() { }
+    public void AppStarted() { }
+    public void Dispose() { }
+#else
     private const string LatestRelease = "https://api.github.com/repos/FPNDev/wpods/releases/latest";
     private const string AssetName = "WPods-Setup.exe";
     private const string StagedValue = "UpdateStaged";      // "version|file|sha256"
@@ -37,7 +54,6 @@ internal sealed class Updater : IDisposable
     // A failed check (e.g. no network yet at Windows start) is retried after RetryDelay.
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(5);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(5);
-    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WPods", "updates");
 
     private readonly Action _changed;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
@@ -540,6 +556,7 @@ internal sealed class Updater : IDisposable
         RemoveLeftovers();
     }
 
+#endif
     /// <summary>
     /// Limits %ProgramData%\WPods to SYSTEM and Administrators (users read only), without ProgramData's inheritance,
     /// which lets any user plant a link that would redirect this service's deletes. A link in its place is left alone.
@@ -570,6 +587,7 @@ internal sealed class Updater : IDisposable
         }
     }
 
+#if !WPODS_PORTABLE_SERVICE
     // The update folder and its parent are real folders, not links: only then are files in it deleted.
     private static bool FolderIsOwn()
     {
@@ -650,4 +668,5 @@ internal sealed class Updater : IDisposable
         }
         _changed();
     }
+#endif
 }

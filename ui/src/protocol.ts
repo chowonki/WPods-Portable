@@ -11,6 +11,8 @@ export type Batteries = {
 export type Ear = 'inEar' | 'out' | 'inCase' | 'disconnected' | null;
 export type EarState = { left: Ear; right: Ear };
 export type Art = 'pro' | 'airpods4' | 'airpods' | 'max';
+// An anonymous broadcast has no device id and must never be joined to a saved pair.
+export type Estimate = { model: string; art: Art; batteries: Batteries };
 export type Capability =
   | 'listeningMode'
   | 'adaptive'
@@ -185,6 +187,8 @@ type MixerState = 'active' | 'disabled' | 'notPresent' | 'unplugged';
 export type MixerDevice = {
   id: string;
   name: string;
+  ownMic: boolean;
+  pairedMic: boolean;
   flow: MixerFlow;
   state: MixerState;
   on: boolean;
@@ -197,6 +201,15 @@ export type Mixer = {
   enabled: boolean;
   hideDisconnected: boolean;
   hideDisabled: boolean;
+};
+
+export type MicTest = {
+  status: 'idle' | 'opening' | 'recording' | 'ready' | 'playing' | 'error';
+  elapsedMs: number;
+  durationMs: number;
+  peakDb: number;
+  maxDb: number;
+  error: '' | 'unavailable' | 'permission' | 'capture' | 'silent' | 'playback' | 'tooShort';
 };
 
 export type HotkeyAction =
@@ -253,6 +266,11 @@ type CommonMessage =
 
 type MainInit = { type: 'init' } & Labels &
   Prefs & {
+    portable?: boolean;
+    standalone?: boolean;
+    setupAvailable?: boolean;
+    linkedOutput?: DeviceId | null;
+    estimates?: Estimate[];
     languages: Language[];
     language: string;
     windowsLanguageName: string;
@@ -276,7 +294,13 @@ type MainInit = { type: 'init' } & Labels &
 export type HostToMain =
   | CommonMessage
   | MainInit
-  | { type: 'devices'; devices: Device[]; attached: DeviceId | null }
+  | {
+      type: 'devices';
+      devices: Device[];
+      attached: DeviceId | null;
+      linkedOutput?: DeviceId | null;
+      estimates?: Estimate[];
+    }
   | { type: 'state'; state: State | null }
   | { type: 'battery'; battery: Batteries }
   | { type: 'ear'; ear: EarState }
@@ -295,6 +319,7 @@ export type HostToMain =
   | { type: 'micConfig'; config: MicConfig }
   | { type: 'micStage'; slot: MicSlot; id: string | null; state: StageLoad }
   | { type: 'mixer'; mixer: Mixer }
+  | ({ type: 'micTest' } & MicTest)
   | { type: 'hotkeys'; hotkeys: Hotkeys }
   | { type: 'update'; update: UpdateInfo }
   | { type: 'adapter'; unsupported: boolean }
@@ -309,6 +334,8 @@ export type HostToPopup =
 
 export type MainToHost =
   | { type: 'ready'; page: 'main' }
+  | { type: 'micTestRecord'; id: string }
+  | { type: 'micTestStop' | 'micTestPlay' | 'micTestClear' | 'micTestRefresh' | 'micTestPrivacy' }
   | { type: 'connect' | 'cancel' | 'disconnect' | 'reconnect'; id: DeviceId }
   | { type: 'setListeningMode'; mode: ListeningMode }
   | { type: 'setToggle'; name: ToggleName; value: boolean }
@@ -362,6 +389,7 @@ export type MainToHost =
   | {
       type:
         | 'openBluetoothSettings'
+        | 'openSetup'
         | 'retryBluetooth'
         | 'checkUpdate'
         | 'updateNow'
@@ -373,6 +401,7 @@ export type MainToHost =
         | 'restartWindows'
         | 'minimize'
         | 'close'
+        | 'quit'
         | 'beginDrag';
     };
 

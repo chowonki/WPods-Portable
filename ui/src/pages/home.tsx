@@ -37,6 +37,7 @@ import {
 } from '../state';
 import { enhancementName } from './enhancement';
 import { LegalFoot } from './legal';
+import { micTestNav } from './micTest';
 import type { Ctx, Page } from './page';
 
 type FeatureKey = ToggleName | 'heartRate';
@@ -270,6 +271,7 @@ export const createHome = (ctx: Ctx): Page => {
     },
   });
 
+  const test = micTestNav(ctx);
   const toEnhancement = PickerRow('mic.enhancement', () => {
     ctx.go('enhancement');
   });
@@ -523,6 +525,7 @@ export const createHome = (ctx: Ctx): Page => {
               <span class="wp-row__desc" ref={micDesc} />
             </div>
           </div>
+          {test}
           <div class="wp-row wp-row--stack" ref={micModeRow}>
             <div class="wp-row__head">
               <div class="wp-row__text">
@@ -843,7 +846,8 @@ export const createHome = (ctx: Ctx): Page => {
       hero: renderHero,
       update: () => {
         const u = store.update;
-        const show = u.available !== null && u.available !== u.dismissed;
+        const show =
+          !store.portable && u.available !== null && u.available !== u.dismissed;
         setHidden(updateNote, !show);
         if (show) {
           setText(updateNoteText, updateText());
@@ -865,6 +869,8 @@ export const createHome = (ctx: Ctx): Page => {
     },
     returnFocus: (from) => {
       switch (from) {
+        case 'micTest':
+          return test;
         case 'controls':
           return toControls;
         case 'hearing':

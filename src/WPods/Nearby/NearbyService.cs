@@ -22,8 +22,8 @@ public sealed record NearbyOffer(ulong Address, string Name, AirPodsModel Model,
 /// <summary>
 /// Mac-like nearby popup logic. Always scans passively; an advert counts only when its address resolves with the IRK
 /// of a paired AirPods that has proximity keys and whose link to Windows is down. An offer appears when that pair's lid
-/// opens (first advert with the lid open after closed or unseen) with at least one bud in the case; closing the lid
-/// removes it unless it is connecting. <see cref="Dismiss"/> removes it, and only the next opening shows it again. While
+/// opens with at least one bud in the case. A stable close removes it unless it is connecting.
+/// <see cref="Dismiss"/> removes it, and only the next opening shows it again. While
 /// the link is up, the opening shows the battery instead (<see cref="OfferState.Battery"/>, unless turned off).
 /// Single-battery models (AirPods Max) have no lid or case signal: their offer appears when the pair starts advertising
 /// after being gone, and a dismissal lasts until it is gone again. 45 s without adverts = gone (offer removed, lid state forgotten).
@@ -46,10 +46,11 @@ public sealed class NearbyService : IDisposable
     private readonly Dictionary<ulong, Pair> _pairs = [];
     // Advertising address -> pair, null = not ours. RPAs rotate about every 15 min, so hits stay cached.
     private readonly Dictionary<ulong, Pair?> _resolved = [];
+    private readonly EstimateTracker? _estimates = AppPaths.Standalone ? new() : null;
     private readonly System.Threading.Timer _expiry;
     private GCHandle _self;
     private nint _radioNotify;
-    private bool _expiryArmed;
+    private long _expiryAt = long.MaxValue;
     private bool _disposed;
     private int _generation;
     private NearbyOffer[] _offers = [];
@@ -70,6 +71,14 @@ public sealed class NearbyService : IDisposable
     public IReadOnlyList<NearbyOffer> Offers => Volatile.Read(ref _offers);
 
     public event Action? OffersChanged;
+
+    /// <summary>Portable mode only. Anonymous model-level estimates, separate from verified offers.</summary>
+    internal IReadOnlyList<NearbyEstimate> Estimates => _estimates?.Snapshot ?? [];
+
+    internal event Action? EstimatesChanged;
+
+    /// <summary>Opt-in standalone case-open or low battery reading. No verified device identity.</summary>
+    internal event Action<NearbyEstimate>? EstimateOpened;
 
     /// <summary>
     /// <see cref="IsNearby"/> changed for some pair. Same threading as <see cref="OffersChanged"/>; handlers must not
@@ -305,7 +314,7 @@ public sealed class NearbyService : IDisposable
         {
             if (rssi != LostRssi && GCHandle.FromIntPtr(context).Target is NearbyService self)
             {
-                self.HandleAdvert(address, addressType, new ReadOnlySpan<byte>(data, (int)length));
+                self.HandleAdvert(address, addressType, rssi, new ReadOnlySpan<byte>(data, (int)length));
             }
         }
         catch (Exception e)
@@ -341,7 +350,7 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    private void HandleAdvert(ulong address, byte addressType, ReadOnlySpan<byte> data)
+    private void HandleAdvert(ulong address, byte addressType, short rssi, ReadOnlySpan<byte> data)
     {
         if (!Proximity.IsValid(address, addressType, data))
         {
@@ -352,6 +361,14 @@ public sealed class NearbyService : IDisposable
         ulong caseOpened = 0;
         lock (_lock)
         {
+            if (_estimates is not null)
+            {
+                ScheduleExpiry(_estimates.Observe(data, rssi, Environment.TickCount64, _connections.Settings.Ui.ShowCasePopup == true));
+                if (_pairs.Count == 0)
+                {
+                    return;
+                }
+            }
             if (!_resolved.TryGetValue(address, out Pair? pair))
             {
                 pair = Resolve(address);
@@ -376,11 +393,11 @@ public sealed class NearbyService : IDisposable
             }
             pair.Batteries = batteries;
             bool wasNearby = pair.Nearby;
-            bool wasOpen = pair.LidOpen;
-            bool wasBudInCase = pair.BudInCase;
+            bool wasOpen = pair.Lid.IsOpen;
+            bool wasBudInCase = pair.Lid.BudInCase;
             changed = Update(pair, data, model, batteries);
             nearbyChanged = pair.Nearby != wasNearby;
-            if (((!wasOpen && pair.LidOpen) || (wasBudInCase && !pair.BudInCase)) && Models.FromModelNumber(pair.ModelNumber)?.SingleBattery != true)
+            if (((!wasOpen && pair.Lid.IsOpen) || (wasBudInCase && !pair.Lid.BudInCase)) && !model.SingleBattery)
             {
                 caseOpened = pair.Address;
             }
@@ -432,35 +449,20 @@ public sealed class NearbyService : IDisposable
         {
             Log.Info("nearby", $"{Mac.Format(pair.Address)} arrived (adverts seen), linkUp={pair.LinkUp}");
             pair.Present = true;
-            // Every other present pair expires earlier, so an armed timer is already due first.
-            if (!_expiryArmed)
-            {
-                _expiryArmed = true;
-                _expiry.Change(GoneMs, Timeout.Infinite);
-            }
+            ScheduleExpiry(pair.LastSeen + GoneMs);
         }
-        bool wasOpen = pair.LidOpen;
-        pair.LidOpen = Proximity.IsLidOpen(data);
-        bool budInCase = Proximity.IsBudInCase(data);
-        if (arrived || wasOpen != pair.LidOpen || budInCase != pair.BudInCase)
+        bool wasOpen = pair.Lid.IsOpen;
+        bool wasBudInCase = pair.Lid.BudInCase;
+        bool caseOpened = !model.SingleBattery && pair.Lid.Observe(data, pair.LastSeen);
+        ScheduleExpiry(pair.Lid.CloseAt);
+        if (arrived || wasOpen != pair.Lid.IsOpen || wasBudInCase != pair.Lid.BudInCase)
         {
-            Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.LidOpen ? "open" : "closed")}, bud in case={budInCase}, linkUp={pair.LinkUp}");
-        }
-        pair.BudInCase = budInCase;
-        pair.InClosedCase = !pair.LidOpen && Proximity.AreBothInCase(data);
-        // For connected pairs: with both buds out, the lid flag may change with the lid still open.
-        bool caseOpened = budInCase && pair.LidOpen && !pair.CaseOpen;
-        if (budInCase)
-        {
-            pair.CaseOpen = pair.LidOpen;
+            Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.Lid.IsOpen ? "open" : "closed")}, bud in case={pair.Lid.BudInCase}, linkUp={pair.LinkUp}");
         }
         if (pair.Offer is { } offer)
         {
-            bool connected = offer.State is OfferState.Connected or OfferState.Battery;
-            if (!offer.Model.SingleBattery && !pair.LidOpen && offer.State != OfferState.Connecting && (budInCase || !connected))
+            if (RemoveClosedOffer(pair))
             {
-                Log.Info("nearby", $"offer {Mac.Format(pair.Address)} removed: lid closed (was {offer.State})");
-                pair.Offer = null;
                 return true;
             }
             if (batteries == offer.Batteries)
@@ -472,7 +474,7 @@ public sealed class NearbyService : IDisposable
         }
         if (pair.LinkUp)
         {
-            if (!caseOpened || model.SingleBattery || _connections.Settings.Ui.ShowCasePopup == false)
+            if (!caseOpened || _connections.Settings.Ui.ShowCasePopup == false)
             {
                 return false;
             }
@@ -481,7 +483,7 @@ public sealed class NearbyService : IDisposable
             return true;
         }
         // AirPods Max have no lid or case signal: offered on arrival (after 45 s unseen). Others: lid opening with a bud in the case.
-        if (model.SingleBattery ? !arrived : (!pair.LidOpen || wasOpen || !budInCase))
+        if (model.SingleBattery ? !arrived : !caseOpened)
         {
             return false;
         }
@@ -490,14 +492,50 @@ public sealed class NearbyService : IDisposable
         return true;
     }
 
+    private static bool RemoveClosedOffer(Pair pair)
+    {
+        if (pair.Offer is not { } offer || offer.Model.SingleBattery || !pair.Lid.Closed || offer.State == OfferState.Connecting)
+        {
+            return false;
+        }
+        if (!pair.Lid.BudInCase && offer.State is OfferState.Connected or OfferState.Battery)
+        {
+            return false;
+        }
+        Log.Info("nearby", $"offer {Mac.Format(pair.Address)} removed: lid closed (was {offer.State})");
+        pair.Offer = null;
+        return true;
+    }
+
+    // One timer for all pairs, pending closes and portable estimates. Called under _lock.
+    private void ScheduleExpiry(long due)
+    {
+        if (due < _expiryAt)
+        {
+            _expiryAt = due;
+            _expiry.Change(Math.Max(0, due - Environment.TickCount64), Timeout.Infinite);
+        }
+    }
+
     private void OnExpiry()
     {
         bool changed = false;
         bool nearbyChanged = false;
+        bool estimatesChanged = false;
+        NearbyEstimate? notice = null;
         lock (_lock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+            _expiryAt = long.MaxValue;
             long now = Environment.TickCount64;
             long next = long.MaxValue;
+            if (_estimates is not null)
+            {
+                estimatesChanged = _estimates.Expire(now, out next, out notice);
+            }
             foreach (Pair pair in _pairs.Values)
             {
                 if (!pair.Present)
@@ -507,13 +545,18 @@ public sealed class NearbyService : IDisposable
                 long due = pair.LastSeen + GoneMs;
                 if (due > now)
                 {
-                    next = Math.Min(next, due);
+                    bool wasNearby = pair.Nearby;
+                    if (pair.Lid.Expire(now))
+                    {
+                        changed |= RemoveClosedOffer(pair);
+                        nearbyChanged |= pair.Nearby != wasNearby;
+                    }
+                    next = Math.Min(next, Math.Min(due, pair.Lid.CloseAt));
                     continue;
                 }
                 nearbyChanged |= pair.Nearby;
                 pair.Present = false;
-                pair.LidOpen = false;
-                pair.CaseOpen = false;
+                pair.Lid = new CaseLid();
                 Log.Info("nearby", $"{Mac.Format(pair.Address)} gone (no adverts for 45 s), offer={pair.Offer?.State.ToString() ?? "none"}");
                 if (pair.Offer is { State: OfferState.Offer or OfferState.Failed or OfferState.Battery })
                 {
@@ -521,17 +564,21 @@ public sealed class NearbyService : IDisposable
                     changed = true;
                 }
             }
-            _expiryArmed = next != long.MaxValue;
-            if (_expiryArmed)
-            {
-                _expiry.Change(next - now, Timeout.Infinite);
-            }
+            ScheduleExpiry(next);
             if (changed)
             {
                 Publish();
             }
         }
         Raise(changed, nearbyChanged);
+        if (estimatesChanged)
+        {
+            EstimatesChanged?.Invoke();
+        }
+        if (notice is not null && AppPaths.Standalone && _connections.Settings.Ui.ShowCasePopup == true)
+        {
+            EstimateOpened?.Invoke(notice);
+        }
     }
 
     // CM notification thread.
@@ -705,18 +752,12 @@ public sealed class NearbyService : IDisposable
         public string? ModelNumber { get; set; }
         public bool LinkUp { get; set; }
         public bool Present { get; set; }
-        public bool LidOpen { get; set; }
-        /// <summary>The lid in the last advert with a bud in the case.</summary>
-        public bool CaseOpen { get; set; }
+        public CaseLid Lid { get; set; } = new();
         public PodBatteries Batteries { get; set; }
-        /// <summary>Last advert's bud-in-case flag; only used to log changes.</summary>
-        public bool BudInCase { get; set; }
-        /// <summary>Last advert: lid closed with both buds in the case (the case sends a short burst, then goes silent).</summary>
-        public bool InClosedCase { get; set; }
         public long LastSeen { get; set; }
         public int Generation { get; set; }
         public NearbyOffer? Offer { get; set; }
-        public bool Nearby => Present && !LinkUp && !InClosedCase;
+        public bool Nearby => Present && !LinkUp && !Lid.InClosedCase;
         /// <summary>Completed when the link comes up during a connect; cancelled to abandon the connect.</summary>
         public TaskCompletionSource? Link { get; set; }
 

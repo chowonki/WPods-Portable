@@ -28,8 +28,9 @@ internal static class Program
             }
         }
 
-        using var instance = new Mutex(initiallyOwned: true, @"Local\WPods", out bool firstInstance);
-        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\WPods.Activate");
+        string instanceName = AppPaths.Portable ? @"Local\WPods.Portable" : @"Local\WPods";
+        using var instance = new Mutex(initiallyOwned: true, instanceName, out bool firstInstance);
+        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, instanceName + ".Activate");
         if (!firstInstance)
         {
             NativeUi.AllowSetForegroundWindow(-1);
@@ -50,7 +51,33 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        if (Localization.Load(Path.Combine(AppContext.BaseDirectory, "locales")) is not { } locales)
+        if (AppPaths.Portable)
+        {
+            try
+            {
+                AppPaths.PrepareData();
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                MessageBox.Show(AppPaths.Localized(
+                    "설정을 저장할 수 없습니다. ZIP 전체를 쓰기 가능한 폴더에 풀고 다시 실행하세요.",
+                    "Cannot save settings. Extract the entire ZIP into a writable folder and try again.")
+                    + "\n\n" + e.Message, "WPods Portable", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            string[] required = ["web/index.html", "web/main.js", "web/app.css", "WebView2Loader.dll",
+                "wpods_native.dll", "locales/en-US.json", "avcodec-61.dll", "onnxruntime.dll", "models/nsnet2_48k.onnx"];
+            if (required.Any(file => !File.Exists(Path.Combine(AppPaths.App, file))))
+            {
+                MessageBox.Show(AppPaths.Localized("필수 파일이 없습니다. ZIP 전체를 다시 풀어 주세요.",
+                    "Missing files. Extract the entire ZIP again."), "WPods Portable", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            AppPaths.ConfigurePortable(DriverSetup.Initialize(args, startup));
+            Log.Info("app", $"portable: standalone={AppPaths.Standalone}");
+        }
+
+        if (Localization.Load(Path.Combine(AppPaths.App, "locales")) is not { } locales)
         {
             Log.Error("app", "no locales found");
             Log.Flush();

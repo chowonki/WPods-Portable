@@ -10,17 +10,22 @@ EXPORTS
     wpn_media_resume_paused
     wpn_media_forget
     wpn_audio_is_default_output
+    wpn_audio_open_default_volume
     wpn_fp_set_ftz_daz
     wpn_mixer_init
     wpn_mixer_shutdown
     wpn_mixer_enum_devices
     wpn_mixer_set_target
+    wpn_mixer_set_keepalive
     wpn_mixer_set_source
     wpn_mixer_remove_source
     wpn_mixer_push_mic
     wpn_loopback_open
     wpn_loopback_read
     wpn_loopback_close
+    wpn_mic_test_open
+    wpn_mic_test_read
+    wpn_mic_test_close
     wpn_jitter_create
     wpn_jitter_reset
     wpn_jitter_push

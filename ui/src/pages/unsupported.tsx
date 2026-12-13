@@ -4,10 +4,12 @@ import { setText } from '../dom';
 import { bindAttr, t } from '../i18n';
 import { Art, Icon } from '../icons';
 import { LegalFoot } from './legal';
+import { micTestNav } from './micTest';
 import type { Ctx, Page } from './page';
 
 export const createUnsupported = (ctx: Ctx): Page => {
   const legal = LegalFoot(ctx);
+  const test = micTestNav(ctx);
   const art = Art({ model: 'empty', class: 'wp-empty__art' });
   bindAttr(art, 'aria-label', 'art.empty');
   let body!: HTMLParagraphElement;
@@ -32,6 +34,7 @@ export const createUnsupported = (ctx: Ctx): Page => {
           </button>
         </div>
       </div>
+      <div class="wp-list">{test}</div>
       {legal.el}
     </div>
   ) as HTMLDivElement;
@@ -44,6 +47,7 @@ export const createUnsupported = (ctx: Ctx): Page => {
         setText(body, t('adapter.body', { code: 'B3' }));
       },
     },
-    returnFocus: (from) => (from === 'language' ? toLanguage : legal.link),
+    returnFocus: (from) =>
+      from === 'language' ? toLanguage : from === 'micTest' ? test : legal.link,
   };
 };

@@ -130,30 +130,31 @@ internal static partial class ServicePipes
     }
 
     // Rejects pipes squatted by another process under the service's name.
-    private static unsafe bool FromService(SafePipeHandle pipe)
+    private static bool FromService(SafePipeHandle pipe) =>
+        GetNamedPipeServerProcessId(pipe, out uint server) && server != 0 && ServiceProcessId() == server;
+
+    public static bool IsRunning() => ServiceProcessId() != 0;
+
+    private static unsafe uint ServiceProcessId()
     {
-        if (!GetNamedPipeServerProcessId(pipe, out uint server))
-        {
-            return false;
-        }
         nint scm = OpenSCManager(null, null, 0x0001 /* SC_MANAGER_CONNECT */);
         if (scm == 0)
         {
-            return false;
+            return 0;
         }
         try
         {
             nint service = OpenService(scm, "WPodsService", 0x0004 /* SERVICE_QUERY_STATUS */);
             if (service == 0)
             {
-                return false;
+                return 0;
             }
             try
             {
                 // SERVICE_STATUS_PROCESS: 7 DWORDs of status, then dwProcessId, dwServiceFlags.
                 uint* status = stackalloc uint[9];
                 return QueryServiceStatusEx(service, 0 /* SC_STATUS_PROCESS_INFO */, (byte*)status, 9 * sizeof(uint), out _)
-                    && status[7] == server;
+                    ? status[7] : 0;
             }
             finally
             {

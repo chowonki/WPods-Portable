@@ -91,8 +91,16 @@ internal sealed partial class TrayApp
     private async void CreateMain()
     {
         var pane = new WebPane(OnMainMessage, OnPaneFailed);
-        var window = new MainWindow(MainBounds(), MainBackground, Dark, Text("app.name"), _appIcon, pane);
+        string title = AppPaths.Portable ? "WPods Portable" : Text("app.name");
+        var window = new MainWindow(MainBounds(), MainBackground, Dark, title, _appIcon, pane);
         window.CloseRequested += HideMain;
+        window.Resize += (_, _) =>
+        {
+            if (window.WindowState == FormWindowState.Minimized && _main == window)
+            {
+                _micTest.Clear();
+            }
+        };
         window.HeightChanged += OnMainHeightChanged;
         _main = window;
         _mainShown = true;
@@ -114,7 +122,18 @@ internal sealed partial class TrayApp
             if (_main == window)
             {
                 DestroyMain();
-                ShowWebViewFailed();
+                if (AppPaths.Portable)
+                {
+                    MessageBox.Show(AppPaths.Localized(
+                        "화면을 불러올 수 없습니다. Microsoft Edge WebView2 런타임과 Data 폴더의 쓰기 권한을 확인하세요.",
+                        "Could not load the window. Check Microsoft Edge WebView2 Runtime and write access to the Data folder.")
+                        + "\n\n" + e.Message, "WPods Portable", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    _ui.Post(_ => Exit(), null);
+                }
+                else
+                {
+                    ShowWebViewFailed();
+                }
             }
         }
     }
@@ -130,6 +149,7 @@ internal sealed partial class TrayApp
             _mainPosition = window.Location;
         }
         Log.Info("ui", "main window: hide");
+        _micTest.Clear();
         // A hotkey being recorded on the page ends with it.
         _hotkeys.Pause(false);
         PostVisibility(window.Pane, false);
@@ -172,6 +192,7 @@ internal sealed partial class TrayApp
             _mainPosition = window.Location;
         }
         Log.Info("ui", "main window: destroy");
+        _micTest.Clear();
         _hotkeys.Pause(false);
         _main = null;
         _mainShown = false;
@@ -237,6 +258,7 @@ internal sealed partial class TrayApp
     private static Rectangle ClampToWorkArea(Rectangle bounds)
     {
         Rectangle area = NativeUi.MonitorAt(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2)).WorkArea;
+        bounds.Height = Math.Min(bounds.Height, area.Height);
         int x = Math.Max(area.Left, Math.Min(bounds.X, area.Right - bounds.Width));
         int y = Math.Max(area.Top, Math.Min(bounds.Y, area.Bottom - bounds.Height));
         return new Rectangle(x, y, bounds.Width, bounds.Height);
@@ -260,8 +282,11 @@ internal sealed partial class TrayApp
         w.WriteString("language", _prefs.Language == "system" ? "" : _prefs.Language);
         w.WriteString("windowsLanguageName", NativeUi.NativeDisplayName(NativeUi.UserUiLanguage()));
         WritePrefs(w);
+        w.WriteBoolean("portable", AppPaths.Portable);
+        w.WriteBoolean("standalone", AppPaths.Standalone);
+        w.WriteBoolean("setupAvailable", AppPaths.Standalone && DriverSetup.CanRetry);
         w.WriteBoolean("startup", StartupRegistration.IsEnabled());
-        w.WriteBoolean("showCasePopup", _prefs.ShowCasePopup != false);
+        w.WriteBoolean("showCasePopup", _prefs.ShowCasePopup ?? !AppPaths.Standalone);
         w.WriteBoolean("firstRun", !_prefs.FirstRunDone);
         w.WriteBoolean("adapterUnsupported", _adapterUnsupported);
         w.WriteBoolean("restartPending", _restartPending);

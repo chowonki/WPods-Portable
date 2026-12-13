@@ -21,6 +21,7 @@ internal sealed partial class TrayApp
 
     // User-initiated connects in progress, their cancel sources and cancel requests.
     private readonly HashSet<ulong> _connecting = [];
+    private readonly HashSet<ulong> _disconnecting = [];
     private readonly Dictionary<ulong, CancellationTokenSource> _connectCancels = [];
     private readonly HashSet<ulong> _cancelled = [];
     private readonly Dictionary<ulong, int> _handsFreeApplying = [];
@@ -41,18 +42,60 @@ internal sealed partial class TrayApp
             return;
         }
         // A volume drag sends one preview per step; only the release is logged.
-        if (m.Type != "previewMixerVolume")
+        if (m.Type is not ("previewMixerVolume" or "micTestRecord"))
         {
             Log.Info("ui", "main command " + Describe(m));
         }
         ulong id = Mac.TryParse(m.Id, out ulong address) ? address : 0;
+        if (AppPaths.Portable && m.Type is "setStartup" or "retryBluetooth" or "setAutoUpdate" or "checkUpdate" or "updateNow" or "restartWindows")
+        {
+            return;
+        }
         switch (m.Type)
         {
+            case "openSetup" when AppPaths.Standalone && DriverSetup.CanRetry:
+                _ui.Post(_ =>
+                {
+                    if (!_exiting && _main is { } parent)
+                    {
+                        DriverSetup.Run(parent);
+                        if (!_exiting && _mainShown)
+                        {
+                            SendMainInit();
+                        }
+                    }
+                }, null);
+                break;
+            case "quit" when AppPaths.Portable:
+                // Release the WebView after its message callback has returned.
+                _ui.Post(_ => Exit(), null);
+                break;
             case "ready":
+                _micTest.Clear();
                 if (_mainShown)
                 {
                     SendMainInit();
                 }
+                break;
+            case "micTestRecord" when !_exiting && MainLive && main.WindowState != FormWindowState.Minimized:
+                MixerDevice? input = _mixer.Devices.FirstOrDefault(device => device.Id == m.Id
+                    && device.Flow == MixerFlow.Input && device.State == MixerState.Active);
+                _micTest.Record(input?.Id);
+                break;
+            case "micTestStop":
+                _micTest.Stop();
+                break;
+            case "micTestPlay" when !_exiting && MainLive && main.WindowState != FormWindowState.Minimized:
+                _micTest.Play();
+                break;
+            case "micTestClear":
+                _micTest.Clear();
+                break;
+            case "micTestRefresh" when MainLive:
+                _mixer.Refresh();
+                break;
+            case "micTestPrivacy" when MainLive:
+                Launch("ms-settings:privacy-microphone");
                 break;
             case "connect" when id != 0:
                 Connect(id);
@@ -323,6 +366,10 @@ internal sealed partial class TrayApp
     // The toast id of the failure, or null (connected, cancelled or already connecting).
     private async Task<string?> ConnectCoreAsync(ulong address)
     {
+        if (AppPaths.Standalone && Find(address) is null)
+        {
+            return "connectFailed";
+        }
         if (!_connecting.Add(address))
         {
             Log.Info("ui", $"connect {Mac.Format(address)}: already connecting");
@@ -414,6 +461,10 @@ internal sealed partial class TrayApp
             {
                 Log.Info("ui", $"connect {Mac.Format(address)}: link already up");
             }
+            if (AppPaths.Standalone)
+            {
+                return Find(address) is { LinkUp: true };
+            }
             // Off the UI thread: the attach waits up to 10 s for the service's answer.
             if (_connections.Session?.Address == address || await Task.Run(() => _connections.ConnectAsync(address)))
             {
@@ -428,7 +479,7 @@ internal sealed partial class TrayApp
         }
         catch (OperationCanceledException)
         {
-            bool attachedNow = _connections.Session?.Address == address;
+            bool attachedNow = AppPaths.Standalone ? Find(address) is { LinkUp: true } : _connections.Session?.Address == address;
             Log.Info("ui", $"connect {Mac.Format(address)}: timed out or cancelled, attached={attachedNow}, linkUp={Find(address)?.LinkUp}");
             return attachedNow;
         }
@@ -465,7 +516,27 @@ internal sealed partial class TrayApp
     // again: toast and resend the real devices and state.
     private async void Disconnect(ulong address, bool reconnect)
     {
-        if (_connections.Session?.Address == address)
+        if (AppPaths.Standalone)
+        {
+            if (!_disconnecting.Add(address))
+            {
+                return;
+            }
+            try
+            {
+                if (!await _connections.DisconnectLinkAsync(address))
+                {
+                    SendToast("disconnectFailed", address);
+                    return;
+                }
+            }
+            finally
+            {
+                _disconnecting.Remove(address);
+                SendRealState();
+            }
+        }
+        else if (_connections.Session?.Address == address)
         {
             await _mic.StopStreamAsync();
             bool ok = await _connections.DisconnectAsync();
@@ -574,6 +645,10 @@ internal sealed partial class TrayApp
 
     private async void SetHostSetting(ulong address, string? name, JsonElement value)
     {
+        if (AppPaths.Standalone && name != "lowLatency")
+        {
+            return;
+        }
         Func<HostSettings, HostSettings>? change = name switch
         {
             "disableHandsFree" when value.ValueKind is JsonValueKind.True or JsonValueKind.False && value.GetBoolean() is var off => s => s with { DisableHandsFree = off },
@@ -603,7 +678,10 @@ internal sealed partial class TrayApp
         HostSettings next = change(current);
         // Windows' Hands-Free changes (HD voice turns it off too).
         bool handsFree = HandsFreeOff(address, next) != HandsFreeOff(address, current);
-        if (_connections.Session?.Address != address || (handsFree && _handsFreeApplying.ContainsKey(address)))
+        bool allowed = AppPaths.Standalone
+            ? Find(address) is not null && next == (current with { LowLatency = next.LowLatency })
+            : _connections.Session?.Address == address;
+        if (!allowed || (handsFree && _handsFreeApplying.ContainsKey(address)))
         {
             return false;
         }
@@ -728,7 +806,7 @@ internal sealed partial class TrayApp
 
     private static void OpenLegal(string file)
     {
-        string path = Path.Combine(AppContext.BaseDirectory, file);
+        string path = Path.Combine(AppPaths.App, file);
         if (!File.Exists(path))
         {
             Log.Warn("ui", $"{path} missing");

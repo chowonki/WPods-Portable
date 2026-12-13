@@ -29,12 +29,15 @@ internal sealed class WebPane : IDisposable
     /// <summary>The page sent "ready" (it has its listener and waits for init).</summary>
     public bool Ready { get; private set; }
 
-    /// <summary>One environment per process; user data in %LOCALAPPDATA%\WPods\WebView2.</summary>
-    public static Task<CoreWebView2Environment> CreateEnvironmentAsync() =>
-        CoreWebView2Environment.CreateAsync(
-            null,
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WPods", "WebView2"),
+    /// <summary>One environment per process, with a private profile in the app data directory.</summary>
+    public static Task<CoreWebView2Environment> CreateEnvironmentAsync()
+    {
+        string fixedRuntime = Path.Combine(AppPaths.App, "WebView2Runtime");
+        return CoreWebView2Environment.CreateAsync(
+            AppPaths.Portable && File.Exists(Path.Combine(fixedRuntime, "msedgewebview2.exe")) ? fixedRuntime : null,
+            Path.Combine(AppPaths.Data, "WebView2"),
             new CoreWebView2EnvironmentOptions());
+    }
 
     /// <summary>Creates the controller in <paramref name="parent"/> and navigates to <paramref name="page"/> (e.g. "index.html").</summary>
     public async Task InitializeAsync(CoreWebView2Environment environment, nint parent, string page, Color background)
@@ -68,7 +71,7 @@ internal sealed class WebPane : IDisposable
         settings.IsPasswordAutosaveEnabled = false;
         settings.AreHostObjectsAllowed = false;
         settings.IsNonClientRegionSupportEnabled = false;
-        core.SetVirtualHostNameToFolderMapping(HostName, Path.Combine(AppContext.BaseDirectory, "web"), CoreWebView2HostResourceAccessKind.Deny);
+        core.SetVirtualHostNameToFolderMapping(HostName, Path.Combine(AppPaths.App, "web"), CoreWebView2HostResourceAccessKind.Deny);
         core.NewWindowRequested += static (_, e) => e.Handled = true;
         core.WebMessageReceived += OnWebMessage;
         core.ProcessFailed += (_, e) =>
@@ -160,7 +163,8 @@ internal sealed class WebPane : IDisposable
             Log.Warn("ui", $"page message not parsed: {ex.Message}");
             return;
         }
-        if (message is null)
+        if (message is null || (message.Type?.StartsWith("micTest", StringComparison.Ordinal) == true
+            && !string.Equals(e.Source, $"https://{HostName}/index.html", StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }

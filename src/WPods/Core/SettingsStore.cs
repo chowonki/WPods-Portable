@@ -18,7 +18,7 @@ public sealed record HostSettings
 {
     public static readonly HostSettings Default = new();
 
-    public bool DisableHandsFree { get; init; } = true;
+    public bool DisableHandsFree { get; init; } = !AppPaths.Portable;
     /// <summary>Low audio latency: Windows' sound stream to the pair is kept running.</summary>
     public bool LowLatency { get; init; }
     /// <summary>Low mic latency: the AirPods mic (or HD voice link) streams all the time.</summary>
@@ -52,7 +52,7 @@ public sealed record UiPrefs
     /// <summary>"system" (Windows UI language) or a locale file's ISO code.</summary>
     public string Language { get; init; } = "system";
     /// <summary>Main window height in DIPs.</summary>
-    public double WindowHeight { get; init; } = 640;
+    public double WindowHeight { get; init; } = AppPaths.Standalone ? 708 : 640;
     public bool FirstRunDone { get; init; }
     /// <summary>Version whose "update available" note the user dismissed.</summary>
     public string? DismissedUpdate { get; init; }
@@ -184,8 +184,8 @@ public sealed class SettingsStore
 
     public SettingsStore()
         : this(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WPods"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wpods", "device_settings.jsonl"))
+            AppPaths.Data,
+            AppPaths.Portable ? "" : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wpods", "device_settings.jsonl"))
     {
     }
 
@@ -203,7 +203,7 @@ public sealed class SettingsStore
             Migrate(legacyFile);
             SaveSettings();
         }
-        if (File.Exists(_keysPath))
+        if (!AppPaths.Standalone && File.Exists(_keysPath))
         {
             LoadKeys();
         }

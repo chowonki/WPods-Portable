@@ -295,6 +295,8 @@ internal sealed class MessageWriter
             w.WriteString("name", device.Name);
             w.WriteString("flow", Camel(device.Flow));
             w.WriteString("state", Camel(device.State));
+            w.WriteBoolean("ownMic", device.OwnMic);
+            w.WriteBoolean("pairedMic", device.Pair != 0 && device.Flow == MixerFlow.Input);
             w.WriteBoolean("on", on);
             w.WriteNumber("volume", config.Volume(device.Id));
             w.WriteEndObject();

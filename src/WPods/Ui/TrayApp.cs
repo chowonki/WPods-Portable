@@ -62,6 +62,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private readonly ConnectionManager _connections;
     private readonly NearbyService _nearby;
     private readonly MicPipeline _mic;
+    private readonly MicTestSession _micTest = new(static id => new MicTestInput(id), MicTestPlayback.Play);
     private readonly ConversationDucker _ducker;
     private readonly Mixer _mixer;
     private readonly Localization _locales;
@@ -149,12 +150,20 @@ internal sealed partial class TrayApp : ApplicationContext
         connections.HdVoiceChanged += _service.SetHdVoice;
         settings.HostSettingsChanged += OnHostSettingsChanged;
         mic.StatusChanged += OnMicStatus;
+        _micTest.Changed += SendMicTest;
+        _micTest.Failed += e =>
+        {
+            Log.Warn("mic-test", $"audio operation failed (0x{e.HResult:X8}, {e.GetType().Name})");
+            _mixer.Refresh();
+        };
         mic.StageChanged += OnMicStage;
         mic.StageStopped += address => QueueToast("micModeStopped", address, "M3");
         keepAlive.Failed += OnLowLatencyFailed;
         mixer.Changed += () => MarkDirty(Dirty.Mixer);
         nearby.OffersChanged += () => MarkDirty(Dirty.Offers);
         nearby.NearbyChanged += () => MarkDirty(Dirty.Devices);
+        nearby.EstimatesChanged += () => MarkDirty(Dirty.Devices);
+        nearby.EstimateOpened += estimate => _ui.Post(_ => NotifyEstimate(estimate), null);
         Program.ActivationRequested += () => _ui.Post(static s => ((TrayApp)s!).ShowMain(), this);
         _service.Changed += state => _ui.Post(_ => OnServiceState(state), null);
         _serviceDownTimer.Tick += OnServiceDownTimer;
@@ -169,7 +178,10 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             ShowMain();
         }
-        _service.Start();
+        if (!AppPaths.Standalone)
+        {
+            _service.Start();
+        }
     }
 
     private bool MainLive => _main is { Pane.Ready: true } && _mainShown;
@@ -305,7 +317,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private void OnLowLatencyFailed()
     {
         Interlocked.Increment(ref _lowLatencyFailures);
-        QueueToast("lowLatencyFailed", Volatile.Read(ref _lastAttached));
+        QueueToast("lowLatencyFailed", AppPaths.Standalone ? _connections.LinkedOutput : Volatile.Read(ref _lastAttached));
     }
 
     // ---- UI thread ----
@@ -326,7 +338,7 @@ internal sealed partial class TrayApp : ApplicationContext
             MarkDirty(Dirty.Offers);
         }
         // The service clears the flag when it starts, before its pipe opens.
-        bool restartPending = ServiceStatus.WaitsForRestart();
+        bool restartPending = !AppPaths.Portable && ServiceStatus.WaitsForRestart();
         if (restartPending != _restartPending)
         {
             _restartPending = restartPending;
@@ -334,7 +346,7 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         switch (state)
         {
-            case ServiceState.Native:
+            case ServiceState.Native when !AppPaths.Portable:
                 QueueToast("bluetoothNative", 0, "B2");
                 break;
             case ServiceState.Unsupported when _service.Detail == "usbip-missing":
@@ -623,6 +635,23 @@ internal sealed partial class TrayApp : ApplicationContext
         PostMain(_writer.End());
     }
 
+    // Only metadata crosses the WebView boundary. PCM stays in the native host process.
+    private void SendMicTest(MicTestState state)
+    {
+        if (!MainLive || _exiting)
+        {
+            return;
+        }
+        Utf8JsonWriter w = _writer.Begin("micTest");
+        w.WriteString("status", state.Status);
+        w.WriteNumber("elapsedMs", state.ElapsedMs);
+        w.WriteNumber("durationMs", state.DurationMs);
+        w.WriteNumber("peakDb", Math.Round(state.PeakDb, 1));
+        w.WriteNumber("maxDb", Math.Round(state.MaxDb, 1));
+        w.WriteString("error", state.Error);
+        PostMain(_writer.End());
+    }
+
     private void SendToast(string id, ulong device, string? code = null)
     {
         string codeTag = code is null ? "" : $" code={code}";
@@ -651,6 +680,19 @@ internal sealed partial class TrayApp : ApplicationContext
 
     private void WriteDevices(Utf8JsonWriter w)
     {
+        ulong output = _connections.LinkedOutput;
+        w.WriteString("linkedOutput", output == 0 ? null : Mac.Format(output));
+        w.WriteStartArray("estimates");
+        foreach (NearbyEstimate estimate in _nearby.Estimates)
+        {
+            w.WriteStartObject();
+            w.WriteString("model", estimate.Model.Name);
+            w.WriteString("art", estimate.Model.Art);
+            PodBatteries b = estimate.Batteries;
+            MessageWriter.WriteBatteries(w, "batteries", b.Left, b.Right, b.Case, b.Headphone);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
         w.WriteStartArray("devices");
         foreach (KnownDevice device in _devices)
         {
@@ -673,7 +715,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private string Conn(KnownDevice device, out NearbyOffer? offer)
     {
         _offerByAddress.TryGetValue(device.Address, out offer);
-        if (device.Attached)
+        if (device.Attached || (AppPaths.Standalone && device.LinkUp))
         {
             return "connected";
         }
@@ -730,7 +772,12 @@ internal sealed partial class TrayApp : ApplicationContext
         int size = NativeUi.GetSystemMetricsForDpi(NativeUi.SmCxSmIcon, _trayDpi);
         TrayGlyph glyph;
         string tip;
-        if (_session?.State is not { } state)
+        if (AppPaths.Standalone && _devices.Find(d => d.Address == _connections.LinkedOutput) is { } linked)
+        {
+            glyph = new TrayGlyph(size, _lightTaskbar, true, IsMax(linked.Address) ? TrayDevice.Max : TrayDevice.Buds, -1, false, false);
+            tip = linked.Name.Length <= 127 ? linked.Name : linked.Name[..127];
+        }
+        else if (_session?.State is not { } state)
         {
             glyph = new TrayGlyph(size, _lightTaskbar, false, IsMax(_connections.LastUsed) ? TrayDevice.Max : TrayDevice.Buds, -1, false, false);
             tip = Text("status.notConnected");
@@ -801,6 +848,24 @@ internal sealed partial class TrayApp : ApplicationContext
         AppendPart(parts, "battery.max", battery.HeadphoneBattery);
         string tip = parts.Length == 0 ? name : name + "\n" + parts;
         return tip.Length <= 127 ? tip : tip[..127];
+    }
+
+    private void NotifyEstimate(NearbyEstimate reading)
+    {
+        if (_exiting || _prefs.ShowCasePopup != true || !AppPaths.Standalone)
+        {
+            return;
+        }
+        var parts = new StringBuilder();
+        AppendPart(parts, "battery.left", reading.Batteries.Left);
+        AppendPart(parts, "battery.right", reading.Batteries.Right);
+        AppendPart(parts, "battery.case", reading.Batteries.Case);
+        AppendPart(parts, "battery.max", reading.Batteries.Headphone);
+        bool ko = _locale.Code.StartsWith("ko", StringComparison.OrdinalIgnoreCase);
+        string label = reading.IsLow
+            ? ko ? "주변 기기 배터리 부족 (추정)" : "Nearby battery low (estimate)"
+            : ko ? "주변 기기 배터리 (추정)" : "Nearby battery estimate";
+        _tray.ShowBalloonTip(7000, reading.Model.Name + " · " + label, parts.ToString(), ToolTipIcon.None);
     }
 
     private void AppendPart(StringBuilder parts, string label, Battery battery)
@@ -908,6 +973,8 @@ internal sealed partial class TrayApp : ApplicationContext
         DestroyPopup();
         DestroyOsd();
         DestroyMain();
+        _micTest.Clear();
+        await _micTest.Completion;
         await _mic.StopStreamAsync();
         // After the detach: the Mixer letting go of the mic earlier would START it again with low mic latency.
         await _connections.DisposeAsync();

@@ -4,6 +4,7 @@ import { createSwitchRow } from '../components/switchRow';
 import { setAttr, setChecked, setClass, setHidden, setText } from '../dom';
 import { post } from '../host';
 import { t } from '../i18n';
+import { Icon } from '../icons';
 import type { MixerDevice } from '../protocol';
 import { store } from '../state';
 import type { Ctx, Page } from './page';
@@ -128,13 +129,20 @@ export const createMixer = (ctx: Ctx): Page => {
     return item;
   };
 
+  let destination!: HTMLSpanElement;
+  const note = store.standalone ? (
+    <p class="wp-note" role="status">
+      <Icon name="mixer" />
+      <span ref={destination} />
+    </p>
+  ) : Note({ label: 'mixer.note' });
   let inputGroup!: HTMLElement;
   let inputList!: HTMLDivElement;
   let outputGroup!: HTMLElement;
   let outputList!: HTMLDivElement;
   const el = (
     <div class="wp-page">
-      {Note({ label: 'mixer.note' })}
+      {note}
       <section class="wp-group">
         <div class="wp-list">{enabled.row}</div>
       </section>
@@ -227,5 +235,18 @@ export const createMixer = (ctx: Ctx): Page => {
     setHidden(outputGroup, outputs.length === 0);
   };
 
-  return { el, sections: { mixer: render } };
+  const renderTarget = (): void => {
+    if (!store.standalone) {
+      return;
+    }
+    const target = store.linkedOutput && store.byId.get(store.linkedOutput);
+    setText(
+      destination,
+      target
+        ? t('portable.mixerTarget', { name: target.name })
+        : t('portable.mixerIdle'),
+    );
+  };
+
+  return { el, sections: { mixer: render, windows: renderTarget } };
 };

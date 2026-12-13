@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <mmdeviceapi.h>
+#include <endpointvolume.h>
 #include <audiopolicy.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -597,7 +598,9 @@ void __stdcall wpn_media_forget(void)
     ReleaseSRWLockExclusive(&g_mediaLock);
 }
 
-int32_t __stdcall wpn_audio_is_default_output(uint64_t btAddress)
+// When opening a volume control, activate the very endpoint we matched. A second default
+// lookup could return a different device if the user switches outputs during this call.
+static int32_t default_output(uint64_t btAddress, void** volume)
 {
     try {
         winrt::check_hresult(ensure_mta());
@@ -613,14 +616,37 @@ int32_t __stdcall wpn_audio_is_default_output(uint64_t btAddress)
         PROPVARIANT value;
         PropVariantInit(&value);
         winrt::check_hresult(properties->GetValue(PKEY_Device_ContainerId, &value));
-        bool const hasContainer = value.vt == VT_CLSID;
+        bool const hasContainer = value.vt == VT_CLSID && value.puuid != nullptr;
         GUID const endpointContainer = hasContainer ? *value.puuid : GUID{};
         PropVariantClear(&value);
         GUID deviceContainer;
-        return hasContainer && find_container_id(btAddress, deviceContainer) && endpointContainer == deviceContainer ? 1 : 0;
+        if (!hasContainer || endpointContainer == GUID{} || !find_container_id(btAddress, deviceContainer) ||
+            endpointContainer != deviceContainer) {
+            return 0;
+        }
+        if (volume) {
+            winrt::com_ptr<IAudioEndpointVolume> control;
+            winrt::check_hresult(endpoint->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, control.put_void()));
+            *volume = control.detach();
+        }
+        return 1;
     } catch (...) {
         return winrt::to_hresult();
     }
+}
+
+int32_t __stdcall wpn_audio_is_default_output(uint64_t btAddress)
+{
+    return default_output(btAddress, nullptr);
+}
+
+int32_t __stdcall wpn_audio_open_default_volume(uint64_t btAddress, void** volume)
+{
+    if (!volume) {
+        return E_POINTER;
+    }
+    *volume = nullptr;
+    return default_output(btAddress, volume);
 }
 
 int32_t __stdcall wpn_bt_handsfree_mic_in_use(uint64_t btAddress)

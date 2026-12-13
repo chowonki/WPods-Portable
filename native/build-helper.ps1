@@ -7,6 +7,9 @@ $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
 $Sdk = '10.0.28000.0'
+if (-not (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Include\$Sdk\cppwinrt\winrt\base.h")) {
+    $Sdk = '10.0.26100.0'
+}
 
 $Lc3Version = '1.1.3'
 $Lc3Url = "https://github.com/google/liblc3/archive/refs/tags/v$Lc3Version.tar.gz"
