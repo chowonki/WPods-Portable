@@ -27,6 +27,8 @@ const en = {
   'portable.confirm': 'Retry WPods setup?',
   'portable.warning': 'Setup downloads the required files automatically. Approve the administrator prompt to install the service and USB driver. Other Bluetooth devices may disconnect, and you may need to restart Windows manually.',
   'portable.continue': 'Start setup',
+  'portable.useBasic': 'Use basic mode',
+  'portable.useBasicDesc': 'Basic mode connects through Windows Bluetooth and works with this adapter. WPods reopens in basic mode and stays there. To return to full mode, delete standalone.flag in the Data folder.',
 };
 
 const ko: Record<keyof typeof en, string> = {
@@ -57,6 +59,8 @@ const ko: Record<keyof typeof en, string> = {
   'portable.confirm': 'WPods 설치를 다시 시도할까요?',
   'portable.warning': '필요한 파일을 자동으로 다운로드합니다. 관리자 권한 요청을 승인하면 서비스와 USB 드라이버가 설치됩니다. 다른 Bluetooth 기기의 연결이 끊길 수 있으며, 직접 PC를 다시 시작해야 할 수 있습니다.',
   'portable.continue': '설치 시작',
+  'portable.useBasic': '기본 모드 사용',
+  'portable.useBasicDesc': '기본 모드는 Windows Bluetooth로 연결하므로 이 어댑터에서도 사용할 수 있습니다. WPods이 기본 모드로 다시 열리며 이후에도 기본 모드로 실행됩니다. 전체 모드로 돌아가려면 Data 폴더의 standalone.flag를 지우세요.',
 };
 
 export const portableLabels = { en, ko };

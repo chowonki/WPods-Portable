@@ -10,6 +10,9 @@ internal static class Program
     /// <summary>A second instance asked this one to show itself. Fires on a thread-pool thread.</summary>
     public static event Action? ActivationRequested;
 
+    /// <summary>Set before exit to start a fresh instance once this one has let go of the single-instance name.</summary>
+    public static bool RelaunchOnExit { get; set; }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -105,6 +108,21 @@ internal static class Program
         activationWait.Unregister(null);
         Log.Info("app", "exit");
         Log.Flush();
+        if (RelaunchOnExit && Environment.ProcessPath is { } exe)
+        {
+            // The next instance must be able to create the name, so close it before starting it.
+            instance.ReleaseMutex();
+            instance.Dispose();
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false })?.Dispose();
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                Log.Error("app", "could not reopen WPods", e);
+                Log.Flush();
+            }
+        }
     }
 
     private static void OnActivationRequested()

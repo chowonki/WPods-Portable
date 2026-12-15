@@ -94,6 +94,23 @@ internal static class DriverSetup
         }
     }
 
+    /// <summary>Writes the flag that keeps later launches in basic mode. The service and driver stay installed.</summary>
+    internal static bool DisableFullMode(IWin32Window? owner)
+    {
+        try
+        {
+            File.WriteAllBytes(Path.Combine(AppPaths.Data, "standalone.flag"), []);
+            Log.Info("setup", "basic mode chosen: standalone.flag written");
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("setup", "could not write standalone.flag", e);
+            MessageBox.Show(owner, e.Message, "WPods Portable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+    }
+
     private static void RestartNotice(IWin32Window? owner) =>
         MessageBox.Show(owner, Localized(
             "전체 기능을 사용하려면 작업을 저장한 뒤 Windows를 다시 시작하고 WPods.exe를 여세요. 지금은 기본 모드로 실행됩니다.",

@@ -94,12 +94,20 @@ internal sealed partial class TrayApp
         string title = AppPaths.Portable ? "WPods Portable" : Text("app.name");
         var window = new MainWindow(MainBounds(), MainBackground, Dark, title, _appIcon, pane);
         window.CloseRequested += HideMain;
+        bool minimized = false;
         window.Resize += (_, _) =>
         {
-            if (window.WindowState == FormWindowState.Minimized && _main == window)
+            bool now = window.WindowState == FormWindowState.Minimized;
+            if (now && _main == window)
             {
                 _micTest.Clear();
             }
+            else if (minimized && !now && _main == window)
+            {
+                // A toast shown to a minimized window ran out unseen.
+                RemindBluetoothNative();
+            }
+            minimized = now;
         };
         window.HeightChanged += OnMainHeightChanged;
         _main = window;
@@ -314,6 +322,20 @@ internal sealed partial class TrayApp
             _settingsResetPending = false;
             QueueToast("settingsReset", 0, "S1");
         }
+        else
+        {
+            // One toast shows at a time, and this one comes back on the next show.
+            RemindBluetoothNative();
+        }
+    }
+
+    // A toast sent while the window was hidden is dropped, and this state lasts until the user retries.
+    private void RemindBluetoothNative()
+    {
+        if (_bluetoothNative)
+        {
+            QueueToast("bluetoothNative", 0, "B2");
+        }
     }
 
     // Re-show of an initialized page: resends what may have changed while hidden, since hidden sends are dropped.
@@ -340,6 +362,7 @@ internal sealed partial class TrayApp
                 PostMain(stage);
             }
         }
+        RemindBluetoothNative();
     }
 
     private ulong? Selected()
