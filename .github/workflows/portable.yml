@@ -1,0 +1,76 @@
+name: Portable
+
+# Builds the portable ZIP on a hosted Windows runner. A tag such as 0.4.5-portable.4 also opens a draft release.
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags:
+      - '*-portable.*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install WiX 5.0.2
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX install failed' }
+
+      - name: Check tag matches build-portable.ps1
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path build-portable.ps1 -Pattern "\`$Version = '([^']+)'").Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne $version) {
+            throw "Tag $env:GITHUB_REF_NAME does not match build-portable.ps1 version $version"
+          }
+
+      - name: Regression checks
+        shell: pwsh
+        run: |
+          foreach ($suite in 'Setup', 'Nearby', 'MicTest') {
+            dotnet run --project tests/$suite -c Release
+            if ($LASTEXITCODE) { throw "$suite checks failed" }
+          }
+
+      - name: Build
+        shell: pwsh
+        run: ./build-portable.ps1
+
+      - name: Endpoint check
+        shell: pwsh
+        run: ./tests/Conversation/Check-Endpoint.ps1
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: WPods-Portable-win-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Create draft release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = (Get-ChildItem dist -Filter *.zip | Select-Object -First 1).FullName
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          gh release create $env:GITHUB_REF_NAME $zip --draft --title "WPods Portable $env:GITHUB_REF_NAME" --notes "SHA-256 $hash"
+          if ($LASTEXITCODE) { throw "gh release create failed ($LASTEXITCODE)" }
