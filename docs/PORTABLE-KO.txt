@@ -1,4 +1,4 @@
-﻿WPods Portable 0.4.5-portable.3   |   Windows 10 2004 이상 및 Windows 11 x64
+﻿WPods Portable 0.4.5-portable.4   |   Windows 10 2004 이상 및 Windows 11 x64
 
 처음 실행하기
 
@@ -50,6 +50,10 @@ USBip 설치와 Bluetooth 어댑터 전환 중에 USB 또는 Bluetooth 장치가
   복사할 수 있습니다. 파일이 일치해야 설치가 진행됩니다.
   https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe
   SHA-256  38CAD6D4432B52D5BB9409D9AD03B72FDFFC4ADA4CD3A48FBECA1A2752A8518A
+• USB 방식이 아닌 Bluetooth 어댑터만 있는 PC에서는 전체 모드를 사용할 수 없습니다. 안내 화면의
+  ‘기본 모드 사용’을 누르면 Data\standalone.flag를 만들고 기본 모드로 다시 엽니다.
+• 문제가 반복되어 서비스가 Bluetooth를 Windows에 돌려주면 창에 알림이 표시됩니다.
+  ‘다시 시도’를 누르면 서비스가 어댑터 연결을 다시 시도합니다.
 • 설치 후 기본 모드가 계속되면 Windows를 다시 시작하고 설치판 트레이 앱이 꺼져 있는지,
   WPodsService가 실행 중인지 확인하세요. 지원 버전은 기본 경로의 0.4.5입니다.
 
@@ -80,5 +84,5 @@ Support를 먼저 제거하세요. USBip는 다른 앱이 사용하지 않는 �
 해당 설치판의 제거 절차를 사용하세요.
 
 원본 https://github.com/FPNDev/wpods
-2026-12-13 수정한 비공식 포터블 빌드입니다. 라이선스는 App\LICENSE.txt 및
+2026-12-15 수정한 비공식 포터블 빌드입니다. 라이선스는 App\LICENSE.txt 및
 App\THIRD-PARTY-NOTICES.txt, App\licenses를 참조하세요.

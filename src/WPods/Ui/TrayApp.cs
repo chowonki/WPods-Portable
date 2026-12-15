@@ -82,6 +82,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private string _updateError = "";
     // No Bluetooth adapter is connected over USB (B3): the window shows only that.
     private bool _adapterUnsupported;
+    private bool _bluetoothNative;
     // The service starts only after the Windows restart usbip-win2 needs: the window asks for it.
     private bool _restartPending;
 
@@ -344,9 +345,11 @@ internal sealed partial class TrayApp : ApplicationContext
             _restartPending = restartPending;
             SendRestart();
         }
+        // The service keeps the adapter handed back (across restarts too) until it is told to retry.
+        _bluetoothNative = state == ServiceState.Native && !AppPaths.Standalone;
         switch (state)
         {
-            case ServiceState.Native when !AppPaths.Portable:
+            case ServiceState.Native when !AppPaths.Standalone:
                 QueueToast("bluetoothNative", 0, "B2");
                 break;
             case ServiceState.Unsupported when _service.Detail == "usbip-missing":

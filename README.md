@@ -5,8 +5,8 @@
 <p align="center">Windows 10·11 x64에서 AirPods을 연결하고, 배터리와 마이크를 확인하는 비공식 포터블판입니다.</p>
 
 <p align="center">
-  <a href="https://github.com/chowonki/WPods-Portable/releases/download/0.4.5-portable.3/WPods-0.4.5-portable.3-win-x64.zip"><strong>Windows x64 ZIP 다운로드</strong></a> ·
-  <a href="https://github.com/chowonki/WPods-Portable/releases/tag/0.4.5-portable.3">릴리스와 체크섬</a> ·
+  <a href="https://github.com/chowonki/WPods-Portable/releases/download/0.4.5-portable.4/WPods-0.4.5-portable.4-win-x64.zip"><strong>Windows x64 ZIP 다운로드</strong></a> ·
+  <a href="https://github.com/chowonki/WPods-Portable/releases/tag/0.4.5-portable.4">릴리스와 체크섬</a> ·
   <a href="docs/PORTABLE-KO.txt">사용 안내</a> ·
   <a href="PORTABLE.md">English / Build</a>
 </p>

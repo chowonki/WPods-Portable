@@ -47,7 +47,7 @@ internal sealed partial class TrayApp
             Log.Info("ui", "main command " + Describe(m));
         }
         ulong id = Mac.TryParse(m.Id, out ulong address) ? address : 0;
-        if (AppPaths.Portable && m.Type is "setStartup" or "retryBluetooth" or "setAutoUpdate" or "checkUpdate" or "updateNow" or "restartWindows")
+        if (AppPaths.Portable && m.Type is "setStartup" or "setAutoUpdate" or "checkUpdate" or "updateNow" or "restartWindows")
         {
             return;
         }
@@ -65,6 +65,9 @@ internal sealed partial class TrayApp
                         }
                     }
                 }, null);
+                break;
+            case "useBasicMode" when AppPaths.Portable && !AppPaths.Standalone:
+                _ui.Post(_ => UseBasicMode(), null);
                 break;
             case "quit" when AppPaths.Portable:
                 // Release the WebView after its message callback has returned.
@@ -231,7 +234,7 @@ internal sealed partial class TrayApp
             case "openBluetoothSettings":
                 Launch("ms-settings:bluetooth");
                 break;
-            case "retryBluetooth":
+            case "retryBluetooth" when !AppPaths.Standalone:
                 _service.Retry();
                 break;
             case "setAutoUpdate" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
@@ -938,6 +941,21 @@ internal sealed partial class TrayApp
     }
 
     // Confirmed on the restart page; a standard user may restart Windows without elevation.
+    // Full mode is chosen once at start, so leaving it means the flag file plus a fresh process.
+    private void UseBasicMode()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        if (!DriverSetup.DisableFullMode(_main))
+        {
+            return;
+        }
+        Program.RelaunchOnExit = true;
+        Exit();
+    }
+
     private static void RestartWindows()
     {
         Log.Info("ui", "restarting Windows: shutdown.exe /r /t 0");

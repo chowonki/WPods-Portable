@@ -390,6 +390,7 @@ export type MainToHost =
       type:
         | 'openBluetoothSettings'
         | 'openSetup'
+        | 'useBasicMode'
         | 'retryBluetooth'
         | 'checkUpdate'
         | 'updateNow'
