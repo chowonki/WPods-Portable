@@ -1,4 +1,4 @@
-# WPods Portable 0.4.5-portable.3
+# WPods Portable 0.4.5-portable.4
 
 Unofficial Windows x64 build based on [FPNDev/wpods](https://github.com/FPNDev/wpods) commit
 30dc36db1c45aa4dbdfea1dbe67354eba6bac6ef. Modified on 2026-12-13.
@@ -66,7 +66,7 @@ and WiX Toolset 5.0.2 available on PATH. From the source root run
 ~~~
 
 The script builds the client, helper and support MSI in separate staging paths
-and produces dist/WPods-0.4.5-portable.3-win-x64.zip. It does not install anything
+and produces dist/WPods-0.4.5-portable.4-win-x64.zip. It does not install anything
 on the system. The .NET 10.0.15 runtimes are part of the two self-contained builds.
 native/portable-audio.ps1 extracts the unmodified codecs, models and notices from
 the official WPods v0.4.5 package with innounp. Both archives are pinned by SHA-256.

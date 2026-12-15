@@ -1,7 +1,7 @@
 # Windows x64 portable release. Builds the support MSI without launching it or installing drivers.
 [CmdletBinding()]
 param(
-    [string]$Version = '0.4.5-portable.3',
+    [string]$Version = '0.4.5-portable.4',
     [string]$Runtime = '10.0.15',
     [switch]$SkipDependencyInstall,
     [switch]$SkipRestore
