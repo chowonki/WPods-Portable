@@ -1,7 +1,7 @@
 # WPods Portable 0.4.5-portable.4
 
 Unofficial Windows x64 build based on [FPNDev/wpods](https://github.com/FPNDev/wpods) commit
-30dc36db1c45aa4dbdfea1dbe67354eba6bac6ef. Modified on 2026-12-13.
+30dc36db1c45aa4dbdfea1dbe67354eba6bac6ef. Modified on 2026-12-13 and 2026-12-15.
 The original project description and credits are in the [upstream README](README.upstream.md).
 See the [Korean user guide](docs/PORTABLE-KO.txt) for setup and removal.
 

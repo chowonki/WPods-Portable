@@ -84,5 +84,5 @@ Support를 먼저 제거하세요. USBip는 다른 앱이 사용하지 않는 �
 해당 설치판의 제거 절차를 사용하세요.
 
 원본 https://github.com/FPNDev/wpods
-2026-12-13 수정한 비공식 포터블 빌드입니다. 라이선스는 App\LICENSE.txt 및
+2026-12-15 수정한 비공식 포터블 빌드입니다. 라이선스는 App\LICENSE.txt 및
 App\THIRD-PARTY-NOTICES.txt, App\licenses를 참조하세요.
