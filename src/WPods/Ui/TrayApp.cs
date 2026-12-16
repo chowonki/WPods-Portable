@@ -82,7 +82,6 @@ internal sealed partial class TrayApp : ApplicationContext
     private string _updateError = "";
     // No Bluetooth adapter is connected over USB (B3): the window shows only that.
     private bool _adapterUnsupported;
-    private bool _bluetoothNative;
     // The service starts only after the Windows restart usbip-win2 needs: the window asks for it.
     private bool _restartPending;
 
@@ -163,8 +162,6 @@ internal sealed partial class TrayApp : ApplicationContext
         mixer.Changed += () => MarkDirty(Dirty.Mixer);
         nearby.OffersChanged += () => MarkDirty(Dirty.Offers);
         nearby.NearbyChanged += () => MarkDirty(Dirty.Devices);
-        nearby.EstimatesChanged += () => MarkDirty(Dirty.Devices);
-        nearby.EstimateOpened += estimate => _ui.Post(_ => NotifyEstimate(estimate), null);
         Program.ActivationRequested += () => _ui.Post(static s => ((TrayApp)s!).ShowMain(), this);
         _service.Changed += state => _ui.Post(_ => OnServiceState(state), null);
         _serviceDownTimer.Tick += OnServiceDownTimer;
@@ -179,10 +176,7 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             ShowMain();
         }
-        if (!AppPaths.Standalone)
-        {
-            _service.Start();
-        }
+        _service.Start();
     }
 
     private bool MainLive => _main is { Pane.Ready: true } && _mainShown;
@@ -318,7 +312,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private void OnLowLatencyFailed()
     {
         Interlocked.Increment(ref _lowLatencyFailures);
-        QueueToast("lowLatencyFailed", AppPaths.Standalone ? _connections.LinkedOutput : Volatile.Read(ref _lastAttached));
+        QueueToast("lowLatencyFailed", Volatile.Read(ref _lastAttached));
     }
 
     // ---- UI thread ----
@@ -339,17 +333,15 @@ internal sealed partial class TrayApp : ApplicationContext
             MarkDirty(Dirty.Offers);
         }
         // The service clears the flag when it starts, before its pipe opens.
-        bool restartPending = !AppPaths.Portable && ServiceStatus.WaitsForRestart();
+        bool restartPending = ServiceStatus.WaitsForRestart();
         if (restartPending != _restartPending)
         {
             _restartPending = restartPending;
             SendRestart();
         }
-        // The service keeps the adapter handed back (across restarts too) until it is told to retry.
-        _bluetoothNative = state == ServiceState.Native && !AppPaths.Standalone;
         switch (state)
         {
-            case ServiceState.Native when !AppPaths.Standalone:
+            case ServiceState.Native:
                 QueueToast("bluetoothNative", 0, "B2");
                 break;
             case ServiceState.Unsupported when _service.Detail == "usbip-missing":
@@ -683,19 +675,6 @@ internal sealed partial class TrayApp : ApplicationContext
 
     private void WriteDevices(Utf8JsonWriter w)
     {
-        ulong output = _connections.LinkedOutput;
-        w.WriteString("linkedOutput", output == 0 ? null : Mac.Format(output));
-        w.WriteStartArray("estimates");
-        foreach (NearbyEstimate estimate in _nearby.Estimates)
-        {
-            w.WriteStartObject();
-            w.WriteString("model", estimate.Model.Name);
-            w.WriteString("art", estimate.Model.Art);
-            PodBatteries b = estimate.Batteries;
-            MessageWriter.WriteBatteries(w, "batteries", b.Left, b.Right, b.Case, b.Headphone);
-            w.WriteEndObject();
-        }
-        w.WriteEndArray();
         w.WriteStartArray("devices");
         foreach (KnownDevice device in _devices)
         {
@@ -718,7 +697,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private string Conn(KnownDevice device, out NearbyOffer? offer)
     {
         _offerByAddress.TryGetValue(device.Address, out offer);
-        if (device.Attached || (AppPaths.Standalone && device.LinkUp))
+        if (device.Attached)
         {
             return "connected";
         }
@@ -775,12 +754,7 @@ internal sealed partial class TrayApp : ApplicationContext
         int size = NativeUi.GetSystemMetricsForDpi(NativeUi.SmCxSmIcon, _trayDpi);
         TrayGlyph glyph;
         string tip;
-        if (AppPaths.Standalone && _devices.Find(d => d.Address == _connections.LinkedOutput) is { } linked)
-        {
-            glyph = new TrayGlyph(size, _lightTaskbar, true, IsMax(linked.Address) ? TrayDevice.Max : TrayDevice.Buds, -1, false, false);
-            tip = linked.Name.Length <= 127 ? linked.Name : linked.Name[..127];
-        }
-        else if (_session?.State is not { } state)
+        if (_session?.State is not { } state)
         {
             glyph = new TrayGlyph(size, _lightTaskbar, false, IsMax(_connections.LastUsed) ? TrayDevice.Max : TrayDevice.Buds, -1, false, false);
             tip = Text("status.notConnected");
@@ -851,24 +825,6 @@ internal sealed partial class TrayApp : ApplicationContext
         AppendPart(parts, "battery.max", battery.HeadphoneBattery);
         string tip = parts.Length == 0 ? name : name + "\n" + parts;
         return tip.Length <= 127 ? tip : tip[..127];
-    }
-
-    private void NotifyEstimate(NearbyEstimate reading)
-    {
-        if (_exiting || _prefs.ShowCasePopup != true || !AppPaths.Standalone)
-        {
-            return;
-        }
-        var parts = new StringBuilder();
-        AppendPart(parts, "battery.left", reading.Batteries.Left);
-        AppendPart(parts, "battery.right", reading.Batteries.Right);
-        AppendPart(parts, "battery.case", reading.Batteries.Case);
-        AppendPart(parts, "battery.max", reading.Batteries.Headphone);
-        bool ko = _locale.Code.StartsWith("ko", StringComparison.OrdinalIgnoreCase);
-        string label = reading.IsLow
-            ? ko ? "주변 기기 배터리 부족 (추정)" : "Nearby battery low (estimate)"
-            : ko ? "주변 기기 배터리 (추정)" : "Nearby battery estimate";
-        _tray.ShowBalloonTip(7000, reading.Model.Name + " · " + label, parts.ToString(), ToolTipIcon.None);
     }
 
     private void AppendPart(StringBuilder parts, string label, Battery battery)

@@ -27,8 +27,8 @@ public enum MixerState
 public sealed record MixerDevice(string Id, string Name, MixerFlow Flow, MixerState State, ulong Pair, bool OwnMic);
 
 /// <summary>
-/// Plays the endpoints picked on the Mixer page in the attached or Windows-linked pair, each at its own volume,
-/// on top of Windows audio. Create before <see cref="ConnectionManager.Start"/>.
+/// Plays the endpoints picked on the Mixer page in the attached pair, each at its own volume, on top of Windows audio,
+/// and forgets the settings of endpoints Windows no longer knows. Create before <see cref="ConnectionManager.Start"/>.
 /// </summary>
 public sealed unsafe partial class Mixer : IDisposable
 {
@@ -65,15 +65,6 @@ public sealed unsafe partial class Mixer : IDisposable
         {
             Log.Warn("mixer", $"engine not available: init error 0x{hr:X8}");
         }
-        connections.DevicesChanged += OnPairsChanged;
-        if (AppPaths.Standalone)
-        {
-            // Wait for enumeration before restoring picks. A portable settings file may be
-            // from another PC or from a run with the service's virtual microphone.
-            connections.LinkedOutputChanged += OnLinkedOutputChanged;
-            Refresh();
-            return;
-        }
         MixerConfig config = _settings.Mixer;
         if (config.Enabled)
         {
@@ -84,6 +75,7 @@ public sealed unsafe partial class Mixer : IDisposable
         }
         connections.Attached += OnAttached;
         connections.Detached += OnDetached;
+        connections.DevicesChanged += OnPairsChanged;
         if (_available)
         {
             mic.Written += PushMic;
@@ -194,18 +186,11 @@ public sealed unsafe partial class Mixer : IDisposable
             }
             _disposed = true;
         }
+        _connections.Attached -= OnAttached;
+        _connections.Detached -= OnDetached;
         _connections.DevicesChanged -= OnPairsChanged;
-        if (AppPaths.Standalone)
-        {
-            _connections.LinkedOutputChanged -= OnLinkedOutputChanged;
-        }
-        else
-        {
-            _connections.Attached -= OnAttached;
-            _connections.Detached -= OnDetached;
-            _mic.Written -= PushMic;
-            _mic.SetDirectListener(false);
-        }
+        _mic.Written -= PushMic;
+        _mic.SetDirectListener(false);
         // No callback runs after this returns, so the handle can go.
         wpn_mixer_shutdown();
         _self.Free();
@@ -217,22 +202,6 @@ public sealed unsafe partial class Mixer : IDisposable
         {
             SetTargetLocked(session.Address);
         }
-    }
-
-    private void OnLinkedOutputChanged(ulong address)
-    {
-        lock (_lock)
-        {
-            // A newly paired device must be excluded from the list of loopback
-            // sources before it can be the target, or it could play back into itself.
-            if (address == 0 || _pairs.Contains(address))
-            {
-                SetTargetLocked(address);
-                return;
-            }
-            SetTargetLocked(0);
-        }
-        Refresh();
     }
 
     private void OnDetached(AapSession session)
@@ -261,10 +230,6 @@ public sealed unsafe partial class Mixer : IDisposable
     // The mic pipeline streams the AirPods mic while the mixer plays WPods' mic (on, picked, with a pair attached).
     private void UpdateDirectLocked()
     {
-        if (AppPaths.Standalone)
-        {
-            return;
-        }
         MixerConfig config = _settings.Mixer;
         _mic.SetDirectListener(!_disposed && _target != 0 && config.Enabled && config.Sources.Overlaps(_ownMicIds));
     }
@@ -285,7 +250,7 @@ public sealed unsafe partial class Mixer : IDisposable
         bool known;
         lock (_lock)
         {
-            known = devices.Count == _pairs.Count && devices.TrueForAll(d => _pairs.Contains(d.Address));
+            known = devices.TrueForAll(d => _pairs.Contains(d.Address));
         }
         if (!known)
         {
@@ -360,10 +325,6 @@ public sealed unsafe partial class Mixer : IDisposable
             Log.Warn("mixer", $"endpoints not listed: error 0x{hr:X8}");
             return false;
         }
-        if (AppPaths.Standalone)
-        {
-            found.RemoveAll(static d => d.OwnMic);
-        }
         found.Sort(static (a, b) =>
             a.Flow != b.Flow ? b.Flow.CompareTo(a.Flow)
             : (a.State == MixerState.Active) != (b.State == MixerState.Active) ? (a.State == MixerState.Active ? -1 : 1)
@@ -389,34 +350,11 @@ public sealed unsafe partial class Mixer : IDisposable
                 return false;
             }
             _devices = found;
-            HashSet<string> previous = _ids;
             _ids = ids;
             _ownMicIds = ownMicIds;
             _pairs = pairs;
-            if (AppPaths.Standalone)
-            {
-                // Keep the saved choices for other PCs and for service mode. Only feed
-                // the native engine sources that exist on this PC and are safe to mix.
-                MixerConfig config = _settings.Mixer;
-                foreach (string id in config.Sources)
-                {
-                    if (!_ids.Contains(id))
-                    {
-                        RemoveSource(id);
-                    }
-                    else if (config.Enabled && !previous.Contains(id))
-                    {
-                        SetSource(id, config.Volume(id));
-                    }
-                }
-                ulong address = _connections.LinkedOutput;
-                SetTargetLocked(_pairs.Contains(address) ? address : 0);
-            }
-            else
-            {
-                ForgetGoneLocked();
-                UpdateDirectLocked();
-            }
+            ForgetGoneLocked();
+            UpdateDirectLocked();
         }
         return true;
     }
@@ -451,7 +389,7 @@ public sealed unsafe partial class Mixer : IDisposable
 
     private void SetSource(string id, int percent)
     {
-        if (!_available || (AppPaths.Standalone && !_ids.Contains(id)))
+        if (!_available)
         {
             return;
         }

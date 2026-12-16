@@ -1,4 +1,4 @@
-# Builds wpods_native.dll (x64, MSVC /O2 /guard:cf, C++/WinRT from Windows SDK 10.0.28000.0, hybrid CRT: static vcruntime + system UCRT).
+# Builds wpods_native.dll (x64, MSVC /O2 /guard:cf, C++/WinRT from Windows SDK 10.0.28000.0 or 10.0.26100.0, hybrid CRT: static vcruntime + system UCRT).
 # Compiles the pinned liblc3 release into it (LC3 codec, wrapped by helper\lc3.cpp).
 # Output: .build\native\bin\wpods_native.dll (import lib: .build\native\obj\helper\wpods_native.lib)
 $ErrorActionPreference = 'Stop'

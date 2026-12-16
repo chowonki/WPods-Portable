@@ -1,7 +1,9 @@
 // Mixer: plays picked endpoints (loopback for render endpoints) live in the attached pair's A2DP endpoint, or its
 // Hands-Free one while Hands-Free is active, on one real-time engine thread that exists only while there is something
 // to play. g_lock is never held across COM, a wait or the event callback.
-// Also separate mono 48 kHz streams for pair loopback and a user-selected microphone test.
+// Also a loopback capture of what Windows plays to the pair, as mono 48 kHz, pulled by the caller's own thread.
+// Also the microphone test's capture of one picked input endpoint (MicCapture), pulled the same way. It shares no
+// state with the mixer engine or the loopback capture.
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <mmreg.h>
@@ -23,9 +25,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
-#include <numbers>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -75,7 +75,6 @@ IMMDeviceEnumerator* g_notifier; // holds the registered notification client; ra
 SRWLOCK g_lock = SRWLOCK_INIT; // guards the fields below; never held across COM, a wait or the event callback
 bool g_initialized;
 uint64_t g_target;
-uint64_t g_keepAlive; // only applies to this exact target, even during a change of pair
 std::vector<std::shared_ptr<SourceEntry>> g_sources;
 bool g_reconfigure; // target, sources or endpoints changed since the engine last looked
 HANDLE g_wake;      // auto-reset: wakes the engine thread; lives from init to shutdown
@@ -95,7 +94,7 @@ void kick_locked()
         SetEvent(g_wake);
         return;
     }
-    if (g_target == 0 || (g_sources.empty() && g_keepAlive != g_target)) {
+    if (g_target == 0 || g_sources.empty()) {
         return;
     }
     // The new thread waits for and closes the previous handle (that thread is exiting or gone).
@@ -703,7 +702,6 @@ struct Output {
     Format layout;
     uint32_t period = 0;   // engine period, frames
     uint32_t fill = 0;     // frames kept queued: one period
-    uint32_t phase = 0;    // keep-alive oscillator, in units of 1/sample rate cycles
     bool rendered = false; // a pass succeeded since it opened
 };
 
@@ -1006,7 +1004,7 @@ public:
     }
 
 private:
-    bool active() const { return m_output.client && ((m_keepAlive && !m_outputHandsFree) || !m_sources.empty()); }
+    bool active() const { return m_output.client && !m_sources.empty(); }
 
     void close_all()
     {
@@ -1057,12 +1055,9 @@ private:
     }
 
     // Opens the wanted output kind, else the other one; false when neither is there or opens.
-    bool open_output_for(uint64_t target, bool handsFree, bool mixing)
+    bool open_output_for(uint64_t target, bool handsFree)
     {
         for (bool const kind : { handsFree, !handsFree }) {
-            if (kind && !mixing) {
-                continue; // A keep-alive alone must never force a switch to Hands-Free.
-            }
             try {
                 if (auto const device = find_pair_endpoint(m_enumerator.get(), target, eRender, kind)) {
                     open_output(device.get(), kind);
@@ -1088,7 +1083,6 @@ private:
         {
             ExclusiveLock lock(g_lock);
             target = g_target;
-            m_keepAlive = target != 0 && target == g_keepAlive;
             entries = g_sources;
         }
         if (target != m_target) {
@@ -1111,7 +1105,7 @@ private:
                     (FAILED(m_enumerator->GetDevice(source->entry->id.c_str(), device.put())) ||
                         FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE);
             });
-            arm_watch(entries.empty() ? 0 : target);
+            arm_watch(target);
         }
         bool const handsFree = m_watch.active();
         m_wantHandsFree = handsFree;
@@ -1154,9 +1148,8 @@ private:
             }
         }
         drop_gone(gone);
-        bool const mixing = !m_sources.empty() || !ready.empty();
-        if (!m_output.client && !m_outputParked && target != 0 && (m_keepAlive || mixing)) {
-            m_outputParked = !open_output_for(target, handsFree, mixing);
+        if (!m_output.client && !m_outputParked && target != 0 && (!m_sources.empty() || !ready.empty())) {
+            m_outputParked = !open_output_for(target, handsFree);
         }
         if (m_output.client) {
             for (auto const& [entry, device] : ready) {
@@ -1335,21 +1328,7 @@ private:
         }
         float* const out = reinterpret_cast<float*>(data);
         size_t const samples = size_t{ frames } * m_output.layout.channels;
-        // Keep this pair's A2DP stream awake at 1 LSB of 16-bit PCM. Avoid aliasing into
-        // the voice band when Windows selects a low sample rate for Hands-Free.
-        constexpr uint32_t tone = 18'500;
-        uint32_t const rate = m_output.layout.rate;
-        if (m_keepAlive && !m_outputHandsFree && rate > 2 * tone) {
-            float const step = (2.0f * std::numbers::pi_v<float>) / static_cast<float>(rate);
-            uint32_t const channels = m_output.layout.channels;
-            for (uint32_t f = 0; f < frames; ++f) {
-                float const value = std::sin(step * static_cast<float>(m_output.phase)) / 32768.0f;
-                std::fill_n(out + size_t{ f } * channels, channels, value);
-                m_output.phase = (m_output.phase + tone) % rate;
-            }
-        } else {
-            std::fill_n(out, samples, 0.0f);
-        }
+        std::fill_n(out, samples, 0.0f);
         for (auto const& source : m_sources) {
             source->add(out, frames, m_scratch.data());
         }
@@ -1365,7 +1344,6 @@ private:
 
     winrt::com_ptr<IMMDeviceEnumerator> m_enumerator;
     uint64_t m_target = 0;
-    bool m_keepAlive = false;
     Output m_output;
     std::vector<std::unique_ptr<Source>> m_sources;
     std::vector<std::shared_ptr<SourceEntry>> m_parked;
@@ -1444,16 +1422,16 @@ DWORD WINAPI engine_main(void* previous)
     return 0;
 }
 
-constexpr uint32_t kCaptureRate = 48000;
+constexpr uint32_t kLoopbackRate = 48000;
 
-// One capture stream: its packets averaged to mono and, when Windows cannot convert the rate, resampled here
+// One loopback stream: its packets averaged to mono and, when Windows cannot convert the rate, resampled here
 // (linear). Used by one thread at a time.
-class MonoCapture {
+class Loopback {
 public:
-    MonoCapture() = default;
-    MonoCapture(MonoCapture const&) = delete;
-    MonoCapture& operator=(MonoCapture const&) = delete;
-    ~MonoCapture()
+    Loopback() = default;
+    Loopback(Loopback const&) = delete;
+    Loopback& operator=(Loopback const&) = delete;
+    ~Loopback()
     {
         if (m_client) {
             m_client->Stop();
@@ -1461,7 +1439,7 @@ public:
     }
 
     // Throws on failure.
-    void open_loopback(uint64_t address)
+    void open(uint64_t address)
     {
         auto const enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         winrt::com_ptr<IMMDevice> device = find_pair_endpoint(enumerator.get(), address, eRender, false);
@@ -1471,12 +1449,167 @@ public:
         if (!device) {
             winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
         }
-        start(device.get(), AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_LOOPBACK);
+        DWORD const flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_LOOPBACK;
+        m_client = activate(device.get());
+        MixFormat const mix = mix_format(m_client.get());
+        Format deviceFormat;
+        bool const supported = parse_format(mix.get(), deviceFormat);
+        uint32_t period = 0;
+        if (supported && deviceFormat.rate == kLoopbackRate) {
+            m_format = deviceFormat;
+            period = init_low_latency(m_client, flags, mix.get());
+            if (period == 0) {
+                m_client = activate(device.get());
+                winrt::check_hresult(init_legacy(m_client.get(), flags, mix.get(), period));
+            }
+        } else {
+            // Windows converts to float32 at 48 kHz in the device's channels; else the device's format is read as is.
+            WAVEFORMATEXTENSIBLE wanted{};
+            wanted.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            wanted.Format.nChannels = mix->nChannels;
+            wanted.Format.nSamplesPerSec = kLoopbackRate;
+            wanted.Format.wBitsPerSample = 32;
+            wanted.Format.nBlockAlign = static_cast<WORD>(mix->nChannels * sizeof(float));
+            wanted.Format.nAvgBytesPerSec = kLoopbackRate * wanted.Format.nBlockAlign;
+            wanted.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+            wanted.Samples.wValidBitsPerSample = 32;
+            wanted.dwChannelMask = supported ? deviceFormat.mask : 0;
+            wanted.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+            DWORD const convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            m_client = activate(device.get());
+            if (SUCCEEDED(init_legacy(m_client.get(), flags | convert, &wanted.Format, period))) {
+                m_format = { mix->nChannels, kLoopbackRate, wanted.dwChannelMask, 32, true };
+            } else {
+                if (!supported) {
+                    winrt::throw_hresult(AUDCLNT_E_UNSUPPORTED_FORMAT);
+                }
+                m_client = activate(device.get());
+                winrt::check_hresult(init_legacy(m_client.get(), flags, mix.get(), period));
+                m_format = deviceFormat;
+            }
+        }
+        m_event = make_event();
+        winrt::check_hresult(m_client->SetEventHandle(m_event.get()));
+        winrt::check_hresult(m_client->GetService(__uuidof(IAudioCaptureClient), m_capture.put_void()));
+        m_step = static_cast<double>(m_format.rate) / kLoopbackRate;
+        m_period = static_cast<uint32_t>(uint64_t{ period } * kLoopbackRate / m_format.rate);
+        winrt::check_hresult(m_client->Start());
     }
 
-    // Use the exact endpoint selected on the test page, even for the WPods virtual mic.
-    // No default device, direct mic feed, playback stream or render loopback here.
-    void open_mic(wchar_t const* id)
+    uint32_t period() const { return m_period; }
+
+    // Samples written, or a negative HRESULT.
+    int32_t read(float* out, uint32_t capacity, uint32_t timeoutMs)
+    {
+        // The event may still be set for a packet an earlier drain took: 0 only once the timeout really ran out.
+        ULONGLONG const deadline = GetTickCount64() + timeoutMs;
+        while (m_next == m_pending.size()) {
+            HRESULT const hr = drain();
+            if (FAILED(hr)) {
+                return hr;
+            }
+            if (m_next != m_pending.size()) {
+                break;
+            }
+            ULONGLONG const now = GetTickCount64();
+            if (now >= deadline) {
+                return 0;
+            }
+            DWORD const wait = WaitForSingleObject(m_event.get(), static_cast<DWORD>(deadline - now));
+            if (wait == WAIT_FAILED) {
+                return HRESULT_FROM_WIN32(GetLastError());
+            }
+        }
+        size_t const count = std::min<size_t>({ capacity, m_pending.size() - m_next, INT32_MAX });
+        std::copy_n(m_pending.data() + m_next, count, out);
+        m_next += count;
+        if (m_next == m_pending.size()) {
+            m_pending.clear();
+            m_next = 0;
+        }
+        return static_cast<int32_t>(count);
+    }
+
+private:
+    HRESULT drain()
+    {
+        while (true) {
+            UINT32 packet = 0;
+            HRESULT hr = m_capture->GetNextPacketSize(&packet);
+            if (FAILED(hr) || packet == 0) {
+                return hr;
+            }
+            BYTE* data = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            hr = m_capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            push(data, frames, (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
+            hr = m_capture->ReleaseBuffer(frames);
+            if (FAILED(hr)) {
+                return hr;
+            }
+        }
+    }
+
+    void push(BYTE const* data, uint32_t frames, bool silent)
+    {
+        uint32_t const channels = m_format.channels;
+        float const scale = 1.0f / static_cast<float>(channels);
+        for (uint32_t f = 0; f < frames; ++f) {
+            float sample = 0;
+            if (!silent) {
+                for (uint32_t c = 0; c < channels; ++c) {
+                    sample += read_sample(data, size_t{ f } * channels + c, m_format);
+                }
+                sample *= scale;
+            }
+            if (m_format.rate == kLoopbackRate) {
+                m_pending.push_back(sample);
+                continue;
+            }
+            // Output points between the previous input sample (0) and this one (1).
+            for (; m_frac < 1; m_frac += m_step) {
+                m_pending.push_back(m_previous + (sample - m_previous) * static_cast<float>(m_frac));
+            }
+            m_frac -= 1;
+            m_previous = sample;
+        }
+    }
+
+    winrt::com_ptr<IAudioClient> m_client;
+    winrt::com_ptr<IAudioCaptureClient> m_capture;
+    winrt::handle m_event;
+    Format m_format;
+    uint32_t m_period = 0;
+    double m_step = 1; // input frames per output sample
+    double m_frac = 0;
+    float m_previous = 0;
+    std::vector<float> m_pending; // mono 48 kHz not yet read, from m_next on
+    size_t m_next = 0;
+};
+
+constexpr uint32_t kMicTestRate = 48000;
+
+// The microphone test's stream: one capture endpoint in shared mode, its packets averaged to mono and, when Windows
+// cannot convert the rate, resampled here (linear), read as PCM16. A class of its own, so that Loopback stays as it
+// is. No default device, render endpoint, loopback or mixer source is opened here. Used by one thread at a time.
+class MicCapture {
+public:
+    MicCapture() = default;
+    MicCapture(MicCapture const&) = delete;
+    MicCapture& operator=(MicCapture const&) = delete;
+    ~MicCapture()
+    {
+        if (m_client) {
+            m_client->Stop();
+        }
+    }
+
+    // Opens exactly the active capture endpoint with this ID (the WPods virtual mic included). Throws on failure.
+    void open(wchar_t const* id)
     {
         auto const enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         winrt::com_ptr<IMMDevice> device;
@@ -1491,51 +1624,38 @@ public:
         if (state != DEVICE_STATE_ACTIVE) {
             winrt::throw_hresult(AUDCLNT_E_DEVICE_INVALIDATED);
         }
-        start(device.get(), AUDCLNT_STREAMFLAGS_EVENTCALLBACK);
-    }
-
-private:
-    void start(IMMDevice* device, DWORD flags)
-    {
-        m_client = activate(device);
+        DWORD const flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        m_client = activate(device.get());
         MixFormat const mix = mix_format(m_client.get());
         Format deviceFormat;
         bool const supported = parse_format(mix.get(), deviceFormat);
         uint32_t period = 0;
-        if (supported && deviceFormat.rate == kCaptureRate) {
+        if (supported && deviceFormat.rate == kMicTestRate) {
+            // The engine's own period: a test must not ask Windows for a different shared-mode period.
             m_format = deviceFormat;
-            // A mic test need not request a different shared-mode engine period.
-            if (flags & AUDCLNT_STREAMFLAGS_LOOPBACK) {
-                period = init_low_latency(m_client, flags, mix.get());
-                if (period == 0) {
-                    m_client = activate(device);
-                }
-            }
-            if (period == 0) {
-                winrt::check_hresult(init_legacy(m_client.get(), flags, mix.get(), period));
-            }
+            winrt::check_hresult(init_legacy(m_client.get(), flags, mix.get(), period));
         } else {
             // Windows converts to float32 at 48 kHz in the device's channels; else the device's format is read as is.
             WAVEFORMATEXTENSIBLE wanted{};
             wanted.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
             wanted.Format.nChannels = mix->nChannels;
-            wanted.Format.nSamplesPerSec = kCaptureRate;
+            wanted.Format.nSamplesPerSec = kMicTestRate;
             wanted.Format.wBitsPerSample = 32;
             wanted.Format.nBlockAlign = static_cast<WORD>(mix->nChannels * sizeof(float));
-            wanted.Format.nAvgBytesPerSec = kCaptureRate * wanted.Format.nBlockAlign;
+            wanted.Format.nAvgBytesPerSec = kMicTestRate * wanted.Format.nBlockAlign;
             wanted.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
             wanted.Samples.wValidBitsPerSample = 32;
             wanted.dwChannelMask = supported ? deviceFormat.mask : 0;
             wanted.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
             DWORD const convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            m_client = activate(device);
+            m_client = activate(device.get());
             if (SUCCEEDED(init_legacy(m_client.get(), flags | convert, &wanted.Format, period))) {
-                m_format = { mix->nChannels, kCaptureRate, wanted.dwChannelMask, 32, true };
+                m_format = { mix->nChannels, kMicTestRate, wanted.dwChannelMask, 32, true };
             } else {
                 if (!supported) {
                     winrt::throw_hresult(AUDCLNT_E_UNSUPPORTED_FORMAT);
                 }
-                m_client = activate(device);
+                m_client = activate(device.get());
                 winrt::check_hresult(init_legacy(m_client.get(), flags, mix.get(), period));
                 m_format = deviceFormat;
             }
@@ -1543,26 +1663,20 @@ private:
         m_event = make_event();
         winrt::check_hresult(m_client->SetEventHandle(m_event.get()));
         winrt::check_hresult(m_client->GetService(__uuidof(IAudioCaptureClient), m_capture.put_void()));
-        m_step = static_cast<double>(m_format.rate) / kCaptureRate;
-        m_period = static_cast<uint32_t>(uint64_t{ period } * kCaptureRate / m_format.rate);
+        m_step = static_cast<double>(m_format.rate) / kMicTestRate;
         winrt::check_hresult(m_client->Start());
     }
 
-public:
-    uint32_t period() const { return m_period; }
-
-    // Samples written, or a negative HRESULT.
-    template<typename Sample>
-    int32_t read(Sample* out, uint32_t capacity, uint32_t timeoutMs)
+    // Samples written (0 when none came within timeoutMs), or a negative HRESULT. Takes one packet per call at most,
+    // so that the caller can look at its cancellation between calls even while packets keep coming.
+    int32_t read(int16_t* out, uint32_t capacity, uint32_t timeoutMs)
     {
         if (capacity == 0) {
             return 0;
         }
-        constexpr bool micTest = std::is_same_v<Sample, int16_t>;
-        // The event may still be set for a packet an earlier drain took: 0 only once the timeout really ran out.
         ULONGLONG const deadline = GetTickCount64() + timeoutMs;
         while (m_next == m_pending.size()) {
-            HRESULT const hr = drain(micTest);
+            HRESULT const hr = take_packet();
             if (FAILED(hr)) {
                 return hr;
             }
@@ -1583,16 +1697,12 @@ public:
         }
         size_t const count = std::min<size_t>({ capacity, m_pending.size() - m_next, INT32_MAX });
         float const* const begin = m_pending.data() + m_next;
-        if constexpr (micTest) {
-            std::transform(begin, begin + count, out, [](float x) -> int16_t {
-                if (!std::isfinite(x)) {
-                    return 0;
-                }
-                return static_cast<int16_t>(std::lround(std::clamp(x * 32768.0f, -32768.0f, 32767.0f)));
-            });
-        } else {
-            std::copy_n(begin, count, out);
-        }
+        std::transform(begin, begin + count, out, [](float x) -> int16_t {
+            if (!std::isfinite(x)) {
+                return 0;
+            }
+            return static_cast<int16_t>(std::lround(std::clamp(x * 32768.0f, -32768.0f, 32767.0f)));
+        });
         m_next += count;
         if (m_next == m_pending.size()) {
             m_pending.clear();
@@ -1602,33 +1712,27 @@ public:
     }
 
 private:
-    HRESULT drain(bool onePacket)
+    HRESULT take_packet()
     {
-        while (true) {
-            UINT32 packet = 0;
-            HRESULT hr = m_capture->GetNextPacketSize(&packet);
-            if (FAILED(hr) || packet == 0) {
-                return hr;
-            }
-            BYTE* data = nullptr;
-            UINT32 frames = 0;
-            DWORD flags = 0;
-            hr = m_capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
-            if (FAILED(hr) || hr == AUDCLNT_S_BUFFER_EMPTY) {
-                return hr;
-            }
-            try {
-                push(data, frames, (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
-            } catch (...) {
-                m_capture->ReleaseBuffer(frames);
-                throw;
-            }
-            hr = m_capture->ReleaseBuffer(frames);
-            // Let the test check for cancellation even if packets arrive continuously.
-            if (FAILED(hr) || onePacket) {
-                return hr;
-            }
+        UINT32 packet = 0;
+        HRESULT hr = m_capture->GetNextPacketSize(&packet);
+        if (FAILED(hr) || packet == 0) {
+            return hr;
         }
+        BYTE* data = nullptr;
+        UINT32 frames = 0;
+        DWORD flags = 0;
+        hr = m_capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+        if (FAILED(hr) || hr == AUDCLNT_S_BUFFER_EMPTY) {
+            return hr;
+        }
+        try {
+            push(data, frames, (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
+        } catch (...) {
+            m_capture->ReleaseBuffer(frames);
+            throw;
+        }
+        return m_capture->ReleaseBuffer(frames);
     }
 
     void push(BYTE const* data, uint32_t frames, bool silent)
@@ -1643,7 +1747,7 @@ private:
                 }
                 sample *= scale;
             }
-            if (m_format.rate == kCaptureRate) {
+            if (m_format.rate == kMicTestRate) {
                 m_pending.push_back(sample);
                 continue;
             }
@@ -1656,11 +1760,10 @@ private:
         }
     }
 
-    winrt::handle m_event;
+    winrt::handle m_event; // first: closed only after the client that signals it is released
     winrt::com_ptr<IAudioClient> m_client;
     winrt::com_ptr<IAudioCaptureClient> m_capture;
     Format m_format;
-    uint32_t m_period = 0;
     double m_step = 1; // input frames per output sample
     double m_frac = 0;
     float m_previous = 0;
@@ -1711,7 +1814,6 @@ void __stdcall wpn_mixer_shutdown(void)
             ExclusiveLock lock(g_lock);
             g_initialized = false;
             g_target = 0;
-            g_keepAlive = 0;
             g_sources.clear();
             g_reconfigure = false;
             thread = std::exchange(g_thread, nullptr);
@@ -1799,19 +1901,6 @@ int32_t __stdcall wpn_mixer_set_target(uint64_t btAddress)
     return S_OK;
 }
 
-int32_t __stdcall wpn_mixer_set_keepalive(uint64_t btAddress)
-{
-    ExclusiveLock lock(g_lock);
-    if (!g_initialized) {
-        return E_UNEXPECTED;
-    }
-    if (g_keepAlive != btAddress) {
-        g_keepAlive = btAddress;
-        kick_locked();
-    }
-    return S_OK;
-}
-
 int32_t __stdcall wpn_mixer_set_source(const wchar_t* id, float gain)
 {
     if (!id) {
@@ -1867,8 +1956,8 @@ int32_t __stdcall wpn_loopback_open(uint64_t btAddress, void** capture, uint32_t
     *period = 0;
     try {
         winrt::check_hresult(ensure_mta());
-        auto loopback = std::make_unique<MonoCapture>();
-        loopback->open_loopback(btAddress);
+        auto loopback = std::make_unique<Loopback>();
+        loopback->open(btAddress);
         *period = loopback->period();
         *capture = loopback.release();
         return S_OK;
@@ -1883,7 +1972,7 @@ int32_t __stdcall wpn_loopback_read(void* capture, float* out, uint32_t capacity
         return E_POINTER;
     }
     try {
-        return static_cast<MonoCapture*>(capture)->read(out, capacity, timeoutMs);
+        return static_cast<Loopback*>(capture)->read(out, capacity, timeoutMs);
     } catch (...) {
         return winrt::to_hresult();
     }
@@ -1891,7 +1980,7 @@ int32_t __stdcall wpn_loopback_read(void* capture, float* out, uint32_t capacity
 
 void __stdcall wpn_loopback_close(void* capture)
 {
-    delete static_cast<MonoCapture*>(capture);
+    delete static_cast<Loopback*>(capture);
 }
 
 int32_t __stdcall wpn_mic_test_open(const wchar_t* id, void** capture)
@@ -1905,8 +1994,8 @@ int32_t __stdcall wpn_mic_test_open(const wchar_t* id, void** capture)
     }
     try {
         winrt::check_hresult(ensure_mta());
-        auto mic = std::make_unique<MonoCapture>();
-        mic->open_mic(id);
+        auto mic = std::make_unique<MicCapture>();
+        mic->open(id);
         *capture = mic.release();
         return S_OK;
     } catch (...) {
@@ -1923,7 +2012,7 @@ int32_t __stdcall wpn_mic_test_read(void* capture, int16_t* out, uint32_t capaci
         return E_INVALIDARG;
     }
     try {
-        return static_cast<MonoCapture*>(capture)->read(out, capacity, timeoutMs);
+        return static_cast<MicCapture*>(capture)->read(out, capacity, timeoutMs);
     } catch (...) {
         return winrt::to_hresult();
     }
@@ -1931,5 +2020,5 @@ int32_t __stdcall wpn_mic_test_read(void* capture, int16_t* out, uint32_t capaci
 
 void __stdcall wpn_mic_test_close(void* capture)
 {
-    delete static_cast<MonoCapture*>(capture);
+    delete static_cast<MicCapture*>(capture);
 }

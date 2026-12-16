@@ -21,7 +21,6 @@ import { createMixer } from './pages/mixer';
 import type { Ctx, Page, PageName } from './pages/page';
 import { createPairGuide } from './pages/pairGuide';
 import { createRestartNeeded } from './pages/restartNeeded';
-import { createStandalone } from './pages/standalone';
 import { createWindowsSettings } from './pages/windowsSettings';
 import type { HostToMain } from './protocol';
 import { apply, current, dirty, mark, type Section, store } from './state';
@@ -38,11 +37,7 @@ const ROUTES: Record<PageName, Route> = {
   empty: { create: createEmpty, title: null, parent: null },
   unsupported: { create: createUnsupported, title: null, parent: null },
   restartNeeded: { create: createRestartNeeded, title: null, parent: null },
-  home: {
-    create: (ctx) => store.standalone ? createStandalone(ctx) : createHome(ctx),
-    title: null,
-    parent: null,
-  },
+  home: { create: createHome, title: null, parent: null },
   controls: { create: createControls, title: 'controls.title', parent: 'home' },
   hearing: { create: createHearing, title: 'hearing.title', parent: 'home' },
   windows: {
@@ -87,7 +82,7 @@ const back = (): void => {
   if (!shown) {
     return;
   }
-  requested = store.standalone ? 'home' : (ROUTES[shown].parent ?? 'home');
+  requested = ROUTES[shown].parent ?? 'home';
   navDir = -1;
   ctx.update('page');
 };
@@ -97,7 +92,6 @@ let fitted = 0;
 let backBtn!: HTMLButtonElement;
 let pageTitle!: HTMLSpanElement;
 let appTitle!: HTMLDivElement;
-let portableTitle!: HTMLSpanElement;
 let body!: HTMLDivElement;
 let announce!: HTMLDivElement;
 const toast = createToast((action, id) => {
@@ -142,7 +136,6 @@ const shell = (
       <div class="wp-titlebar__app" ref={appTitle}>
         <Glyph name="pair" />
         <span class="t-caption-strong" l:text="app.name" />
-        <span class="t-caption-strong wp-portable-title" hidden ref={portableTitle}>Portable</span>
       </div>
       <div class="wp-titlebar__caps">
         <button
@@ -197,21 +190,22 @@ const renderTitle = (): void => {
   setHidden(backBtn, !key);
   setHidden(pageTitle, !key);
   setHidden(appTitle, !!key);
-  setHidden(portableTitle, !store.portable);
   if (key) {
     setText(pageTitle, t(key));
   }
 };
 
 const renderPage = (): void => {
-  // A Windows microphone can be tested without paired AirPods or a USB Bluetooth adapter.
+  // An adapter WPods can't use leaves only its own page, the language page and the legal page.
+  // The microphone test records a Windows input: it also shows without
+  // AirPods or a usable adapter.
   const top: PageName =
     requested === 'legal'
       ? 'legal'
       : store.firstRun
         ? 'firstRun'
-        : store.standalone || requested === 'micTest'
-          ? requested
+        : requested === 'micTest'
+          ? 'micTest'
           : store.restartPending
             ? 'restartNeeded'
             : store.adapterUnsupported
@@ -309,8 +303,7 @@ const render = (): void => {
   }
   if (
     shown &&
-    (store.standalone ||
-      current() ||
+    (current() ||
       shown === 'firstRun' ||
       shown === 'empty' ||
       shown === 'unsupported' ||

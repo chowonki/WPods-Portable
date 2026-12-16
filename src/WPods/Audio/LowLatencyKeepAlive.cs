@@ -5,9 +5,9 @@ using WPods.Core;
 namespace WPods.Audio;
 
 /// <summary>
-/// Keeps the Bluetooth audio stream awake with an 18.5 kHz, 1-LSB tone when the pair's LowLatency setting is on.
-/// Standalone mode uses the mixer's linked AirPods output, which may differ from the Windows default.
-/// Create before <see cref="ConnectionManager.Start"/>.
+/// Loops an inaudible 18.5 kHz, 1-LSB tone on the default output so Windows keeps the Bluetooth audio stream
+/// open (no wake-up delay). Active only while a session is attached and that device's LowLatency (low audio latency)
+/// host setting is on. Create before <see cref="ConnectionManager.Start"/>.
 /// </summary>
 public sealed unsafe partial class LowLatencyKeepAlive
 {
@@ -25,20 +25,13 @@ public sealed unsafe partial class LowLatencyKeepAlive
     private readonly Lock _lock = new();
     private byte[]? _wave;
     private ulong _address;
-    private ulong _playing;
+    private bool _playing;
 
     public LowLatencyKeepAlive(ConnectionManager connections)
     {
         _settings = connections.Settings;
-        if (AppPaths.Standalone)
-        {
-            connections.LinkedOutputChanged += OnLinkedOutputChanged;
-        }
-        else
-        {
-            connections.Attached += OnAttached;
-            connections.Detached += OnDetached;
-        }
+        connections.Attached += OnAttached;
+        connections.Detached += OnDetached;
         _settings.HostSettingsChanged += OnHostSettingsChanged;
     }
 
@@ -48,13 +41,11 @@ public sealed unsafe partial class LowLatencyKeepAlive
     /// </summary>
     public event Action? Failed;
 
-    private void OnAttached(AapSession session) => OnLinkedOutputChanged(session.Address);
-
-    private void OnLinkedOutputChanged(ulong address)
+    private void OnAttached(AapSession session)
     {
         lock (_lock)
         {
-            _address = address;
+            _address = session.Address;
             ApplyLocked();
         }
     }
@@ -84,37 +75,24 @@ public sealed unsafe partial class LowLatencyKeepAlive
 
     private void ApplyLocked()
     {
-        ulong wanted = _address != 0 && _settings.Get(_address).LowLatency ? _address : 0;
+        bool wanted = _address != 0 && _settings.Get(_address).LowLatency;
         if (wanted == _playing)
         {
             return;
         }
-        if (AppPaths.Standalone)
-        {
-            int hr = wpn_mixer_set_keepalive(wanted);
-            if (hr < 0)
-            {
-                Log.Warn("keepalive", $"mixer unavailable: error 0x{hr:X8}");
-                Failed?.Invoke();
-                return;
-            }
-            _playing = wanted;
-            Log.Info("keepalive", wanted == 0 ? "stopped" : $"requested for {Mac.Format(wanted)}");
-            return;
-        }
-        if (wanted == 0)
+        if (!wanted)
         {
             PlaySound(null, 0, SndPurge);
-            _playing = 0;
+            _playing = false;
             Log.Info("keepalive", "stopped");
             return;
         }
         _wave ??= CreateWave();
         fixed (byte* wave = _wave)
         {
-            _playing = PlaySound(wave, 0, SndMemory | SndLoop | SndAsync) ? wanted : 0;
+            _playing = PlaySound(wave, 0, SndMemory | SndLoop | SndAsync);
         }
-        if (_playing == 0)
+        if (!_playing)
         {
             Log.Warn("keepalive", $"PlaySound refused for {Mac.Format(_address)}");
             Failed?.Invoke();
@@ -149,9 +127,6 @@ public sealed unsafe partial class LowLatencyKeepAlive
         }
         return wave;
     }
-
-    [LibraryImport("wpods_native.dll")]
-    private static partial int wpn_mixer_set_keepalive(ulong btAddress);
 
     [LibraryImport("winmm.dll", EntryPoint = "PlaySoundW")]
     [return: MarshalAs(UnmanagedType.Bool)]

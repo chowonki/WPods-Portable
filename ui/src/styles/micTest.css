@@ -132,3 +132,8 @@
     background: Highlight;
   }
 }
+/* Korean wraps between words on this page; nothing outside the test page changes. */
+.wp-test:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

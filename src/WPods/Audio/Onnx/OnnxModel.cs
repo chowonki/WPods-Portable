@@ -72,7 +72,7 @@ internal sealed unsafe partial class OnnxModel : IDisposable
     /// <param name="intraOpThreads">Threads per operator (1 = run on the caller's thread only).</param>
     public OnnxModel(string fileName, int intraOpThreads = 1)
     {
-        string path = Path.Combine(Core.AppPaths.AudioAssets, ModelFolder, fileName);
+        string path = Path.Combine(AppContext.BaseDirectory, ModelFolder, fileName);
         if (!File.Exists(path))
         {
             throw new FileNotFoundException($"ONNX model not found: {path}", path);

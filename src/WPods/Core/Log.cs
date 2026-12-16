@@ -5,7 +5,7 @@ using System.Text;
 namespace WPods.Core;
 
 /// <summary>
-/// Diagnostic log in the application's data directory, batched by a background thread and capped at 100 MB.
+/// Always-on diagnostic log in %LOCALAPPDATA%\WPods\logs, batched by a background thread and capped at 100 MB.
 /// Never throws: entries that cannot be written are dropped.
 /// </summary>
 internal static class Log
@@ -28,7 +28,7 @@ internal static class Log
     // Set after every enqueue; an entry added during a drain leaves it set, so the next round writes it.
     private static readonly AutoResetEvent Pending = new(initialState: false);
     private static readonly Lock WriteLock = new();
-    private static readonly string Folder = Path.Combine(AppPaths.Data, "logs");
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WPods", "logs");
     private static readonly string FilePath = Path.Combine(Folder, "wpods.log");
 
     // Under WriteLock.

@@ -1,10 +1,8 @@
 import type en from '../../src/WPods/locales/en-US.json';
-import { portableLabels } from './portableLabels';
 import { micTestLabels } from './micTestLabels';
 
 export type LabelKey =
   | keyof (typeof en)['labels']
-  | keyof typeof portableLabels.en
   | keyof typeof micTestLabels.en;
 type Vars = Record<string, string | number>;
 type TextBinding = { node: Text; key: LabelKey };
@@ -90,8 +88,10 @@ export const setLabels = (
   rtl: boolean,
   onHyphenation: () => void,
 ): void => {
-  const language = lang.split('-')[0] === 'ko' ? 'ko' : 'en';
-  labels = { ...portableLabels[language], ...micTestLabels[language], ...next };
+  // The microphone test's labels are not in the locale files: Korean for
+  // ko-*, English for every other language.
+  const test = micTestLabels[lang.split('-')[0] === 'ko' ? 'ko' : 'en'];
+  labels = { ...test, ...next };
   labelsVersion++;
   root.lang = lang;
   root.dir = rtl ? 'rtl' : 'ltr';

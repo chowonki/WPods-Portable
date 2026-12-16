@@ -23,7 +23,7 @@ internal sealed unsafe partial class DeepFilter : IDisposable
 
     public DeepFilter()
     {
-        string path = Path.Combine(Core.AppPaths.AudioAssets, ModelFile);
+        string path = Path.Combine(AppContext.BaseDirectory, ModelFile);
         // df_create aborts the process (Rust panic) when the model cannot be loaded, so a missing (FileNotFoundException),
         // unreadable (IOException, UnauthorizedAccessException) or truncated file is caught here.
         using (FileStream model = File.OpenRead(path))
