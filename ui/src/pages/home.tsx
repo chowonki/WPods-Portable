@@ -846,8 +846,7 @@ export const createHome = (ctx: Ctx): Page => {
       hero: renderHero,
       update: () => {
         const u = store.update;
-        const show =
-          !store.portable && u.available !== null && u.available !== u.dismissed;
+        const show = u.available !== null && u.available !== u.dismissed;
         setHidden(updateNote, !show);
         if (show) {
           setText(updateNoteText, updateText());

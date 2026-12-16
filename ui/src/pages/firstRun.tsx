@@ -36,33 +36,26 @@ export const createFirstRun = (ctx: Ctx): Page => {
   });
   let readTerms!: HTMLButtonElement;
   let micDesc!: HTMLSpanElement;
-  let startupRow!: HTMLLIElement;
   const el = (
     <div class="wp-page">
       <div class="wp-empty">
         <h1
           class="wp-empty__title wp-empty__title--display"
-          l:text={store.portable ? 'portable.welcome' : 'firstRun.title'}
+          l:text="firstRun.title"
         />
-        <p
-          class="wp-empty__body"
-          l:text={store.standalone ? 'portable.intro' : 'firstRun.body'}
-        />
+        <p class="wp-empty__body" l:text="firstRun.body" />
         <ul class="wp-steps">
           <Fact icon="pc" title="firstRun.trayTitle" desc="firstRun.trayDesc" />
           <li>
             <span class="wp-steps__icon">
-              <Icon name={store.standalone ? 'bluetooth' : 'mic'} />
+              <Icon name="mic" />
             </span>
             <span>
-              <span
-                class="wp-steps__title"
-                l:text={store.standalone ? 'portable.bluetooth' : 'firstRun.micTitle'}
-              />
+              <span class="wp-steps__title" l:text="firstRun.micTitle" />
               <span class="wp-steps__desc" ref={micDesc} />
             </span>
           </li>
-          <li ref={startupRow}>
+          <li>
             <span class="wp-steps__icon">
               <Icon name="power" />
             </span>
@@ -111,11 +104,6 @@ export const createFirstRun = (ctx: Ctx): Page => {
       </div>
     </div>
   ) as HTMLDivElement;
-  if (store.portable) {
-    startupRow.replaceWith(
-      <Fact icon="window" title="portable.local" desc="portable.localDesc" />,
-    );
-  }
 
   return {
     el,
@@ -124,12 +112,7 @@ export const createFirstRun = (ctx: Ctx): Page => {
         setChecked(startup.input, store.startup);
       },
       mic: () => {
-        setText(
-          micDesc,
-          store.standalone
-            ? t('portable.bluetoothDesc')
-            : t('firstRun.micDesc', micVars()),
-        );
+        setText(micDesc, t('firstRun.micDesc', micVars()));
       },
     },
     returnFocus: () => readTerms,

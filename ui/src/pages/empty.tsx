@@ -36,5 +36,9 @@ export const createEmpty = (ctx: Ctx): Page => {
     </div>
   ) as HTMLDivElement;
 
-  return { el, sections: {}, returnFocus: (from) => from === 'micTest' ? test : legal.link };
+  return {
+    el,
+    sections: {},
+    returnFocus: (from) => (from === 'micTest' ? test : legal.link),
+  };
 };

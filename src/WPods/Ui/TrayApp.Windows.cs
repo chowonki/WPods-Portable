@@ -91,23 +91,14 @@ internal sealed partial class TrayApp
     private async void CreateMain()
     {
         var pane = new WebPane(OnMainMessage, OnPaneFailed);
-        string title = AppPaths.Portable ? "WPods Portable" : Text("app.name");
-        var window = new MainWindow(MainBounds(), MainBackground, Dark, title, _appIcon, pane);
+        var window = new MainWindow(MainBounds(), MainBackground, Dark, Text("app.name"), _appIcon, pane);
         window.CloseRequested += HideMain;
-        bool minimized = false;
         window.Resize += (_, _) =>
         {
-            bool now = window.WindowState == FormWindowState.Minimized;
-            if (now && _main == window)
+            if (window.WindowState == FormWindowState.Minimized && _main == window)
             {
                 _micTest.Clear();
             }
-            else if (minimized && !now && _main == window)
-            {
-                // A toast shown to a minimized window ran out unseen.
-                RemindBluetoothNative();
-            }
-            minimized = now;
         };
         window.HeightChanged += OnMainHeightChanged;
         _main = window;
@@ -130,18 +121,7 @@ internal sealed partial class TrayApp
             if (_main == window)
             {
                 DestroyMain();
-                if (AppPaths.Portable)
-                {
-                    MessageBox.Show(AppPaths.Localized(
-                        "화면을 불러올 수 없습니다. Microsoft Edge WebView2 런타임과 Data 폴더의 쓰기 권한을 확인하세요.",
-                        "Could not load the window. Check Microsoft Edge WebView2 Runtime and write access to the Data folder.")
-                        + "\n\n" + e.Message, "WPods Portable", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    _ui.Post(_ => Exit(), null);
-                }
-                else
-                {
-                    ShowWebViewFailed();
-                }
+                ShowWebViewFailed();
             }
         }
     }
@@ -266,7 +246,6 @@ internal sealed partial class TrayApp
     private static Rectangle ClampToWorkArea(Rectangle bounds)
     {
         Rectangle area = NativeUi.MonitorAt(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2)).WorkArea;
-        bounds.Height = Math.Min(bounds.Height, area.Height);
         int x = Math.Max(area.Left, Math.Min(bounds.X, area.Right - bounds.Width));
         int y = Math.Max(area.Top, Math.Min(bounds.Y, area.Bottom - bounds.Height));
         return new Rectangle(x, y, bounds.Width, bounds.Height);
@@ -290,11 +269,8 @@ internal sealed partial class TrayApp
         w.WriteString("language", _prefs.Language == "system" ? "" : _prefs.Language);
         w.WriteString("windowsLanguageName", NativeUi.NativeDisplayName(NativeUi.UserUiLanguage()));
         WritePrefs(w);
-        w.WriteBoolean("portable", AppPaths.Portable);
-        w.WriteBoolean("standalone", AppPaths.Standalone);
-        w.WriteBoolean("setupAvailable", AppPaths.Standalone && DriverSetup.CanRetry);
         w.WriteBoolean("startup", StartupRegistration.IsEnabled());
-        w.WriteBoolean("showCasePopup", _prefs.ShowCasePopup ?? !AppPaths.Standalone);
+        w.WriteBoolean("showCasePopup", _prefs.ShowCasePopup != false);
         w.WriteBoolean("firstRun", !_prefs.FirstRunDone);
         w.WriteBoolean("adapterUnsupported", _adapterUnsupported);
         w.WriteBoolean("restartPending", _restartPending);
@@ -322,20 +298,6 @@ internal sealed partial class TrayApp
             _settingsResetPending = false;
             QueueToast("settingsReset", 0, "S1");
         }
-        else
-        {
-            // One toast shows at a time, and this one comes back on the next show.
-            RemindBluetoothNative();
-        }
-    }
-
-    // A toast sent while the window was hidden is dropped, and this state lasts until the user retries.
-    private void RemindBluetoothNative()
-    {
-        if (_bluetoothNative)
-        {
-            QueueToast("bluetoothNative", 0, "B2");
-        }
     }
 
     // Re-show of an initialized page: resends what may have changed while hidden, since hidden sends are dropped.
@@ -362,7 +324,6 @@ internal sealed partial class TrayApp
                 PostMain(stage);
             }
         }
-        RemindBluetoothNative();
     }
 
     private ulong? Selected()

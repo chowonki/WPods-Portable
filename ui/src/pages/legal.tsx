@@ -3,7 +3,6 @@
 import { post } from '../host';
 import type { LabelKey } from '../i18n';
 import { Icon } from '../icons';
-import { store } from '../state';
 import type { Ctx, Page } from './page';
 
 type LegalFoot = { el: HTMLParagraphElement; link: HTMLButtonElement };
@@ -82,10 +81,7 @@ export const createLegal = (): Page => {
           id="legalAdapterTitle"
           l:text="legal.adapterTitle"
         />
-        <p
-          class="wp-empty__body"
-          l:text={store.standalone ? 'portable.bluetoothDesc' : 'legal.adapterBody'}
-        />
+        <p class="wp-empty__body" l:text="legal.adapterBody" />
       </section>
       <Section title="legal.notAppleTitle" body="legal.notAppleBody" />
       <Section title="legal.trademarksTitle" body="legal.trademarksBody" />

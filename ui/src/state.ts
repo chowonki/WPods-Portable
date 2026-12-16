@@ -5,7 +5,6 @@ import type {
   Conn,
   Device,
   DeviceId,
-  Estimate,
   HostToMain,
   HotkeyAction,
   HotkeyItem,
@@ -28,7 +27,6 @@ export type Section =
   | 'title'
   | 'hero'
   | 'menu'
-  | 'estimates'
   | 'nc'
   | 'mic'
   | 'features'
@@ -52,7 +50,6 @@ const DEVICE_SECTIONS: Section[] = [
   'page',
   'hero',
   'menu',
-  'estimates',
   'nc',
   'mic',
   'features',
@@ -81,11 +78,6 @@ export const idleMicTest: MicTest = {
 
 export const store = {
   ready: false,
-  portable: false,
-  standalone: false,
-  setupAvailable: false,
-  linkedOutput: null as DeviceId | null,
-  estimates: [] as Estimate[],
   devices: [] as Entry[],
   byId: new Map<DeviceId, Entry>(),
   attached: null as DeviceId | null,
@@ -231,9 +223,6 @@ const applyDevices = (devices: Device[], attached: DeviceId | null): void => {
   store.byId.clear();
   for (const d of devices) {
     const entry = { ...d, capSet: new Set(d.caps) };
-    if (store.standalone && !d.name.trim()) {
-      entry.name = d.model;
-    }
     if (disconnecting.has(d.id)) {
       if (MASKED.has(d.conn)) {
         entry.conn = 'notConnected';
@@ -298,11 +287,6 @@ export const apply = (msg: HostToMain): void => {
   const st = store.state;
   switch (msg.type) {
     case 'init':
-      store.portable = msg.portable === true;
-      store.standalone = store.portable && msg.standalone === true;
-      store.setupAvailable = msg.setupAvailable === true;
-      store.linkedOutput = msg.linkedOutput ?? null;
-      store.estimates = msg.estimates ?? [];
       store.startup = msg.startup;
       store.showCasePopup = msg.showCasePopup;
       store.firstRun = msg.firstRun;
@@ -336,8 +320,6 @@ export const apply = (msg: HostToMain): void => {
       mark(...ALL_SECTIONS);
       break;
     case 'devices':
-      store.linkedOutput = msg.linkedOutput ?? null;
-      store.estimates = msg.estimates ?? [];
       applyDevices(msg.devices, msg.attached);
       break;
     case 'state':

@@ -1,0 +1,94 @@
+name: Build
+
+# Builds dist/WPods-Setup.exe on a hosted Windows runner and keeps it as a run artifact.
+# The codecs and models are taken unmodified from the official WPods 0.4.5 setup (pinned by SHA-256) instead of being
+# rebuilt; wpods_native.dll, the web UI, the app and the service are built from this source by build.ps1.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { throw 'Inno Setup install failed' }
+          }
+
+      - name: Mic test checks
+        shell: pwsh
+        run: |
+          dotnet run --project tests/MicTest -c Release
+          if ($LASTEXITCODE) { throw 'MicTest checks failed' }
+
+      - name: Fetch the official codecs and models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          . ./native/common.ps1
+          $deps = Join-Path $PWD '.build\official'
+          $setup = Join-Path $deps 'WPods-Setup.exe'
+          $archive = Join-Path $deps 'innounp.zip'
+          Get-Pinned 'https://github.com/FPNDev/wpods/releases/download/v0.4.5/WPods-Setup.exe' $setup '88D49A2560449C59DA99F599D07225C592C459AE942E0000F6F6C282945F4E7A'
+          Get-Pinned 'https://github.com/jrathlev/InnoUnpacker-Windows-GUI/releases/download/ui_2_2_14/innounp-2.zip' $archive '078DDB005AA17E669F0B5545980BFF92200F7401418174172DCA0D75F9E5D8F0'
+          Expand-Archive -LiteralPath $archive -DestinationPath "$deps\tool"
+          $files = @(
+            'avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll', 'rnnoise.dll',
+            'webrtc_apm.dll', 'deepfilter.dll', 'DeepFilterNet3_onnx.tar.gz', 'onnxruntime.dll'
+          ) + (@(
+            'dpdfnet2_48khz_hr', 'dpdfnet8_48khz_hr', 'fastenhancer48k_t', 'fastenhancer48k_b',
+            'fastenhancer48k_s', 'fastenhancer48k_m', 'fastenhancer48k_l', 'fevd_gtcrn_spec',
+            'gtcrn_simple', 'nsnet2_48k'
+          ) | ForEach-Object { "models\$_.onnx" })
+          $masks = $files | ForEach-Object { "{app}\$_" }
+          & "$deps\tool\innounp.exe" -x -b -q -h -o "-d$deps\out" $setup @masks
+          if ($LASTEXITCODE) { throw "Extraction failed ($LASTEXITCODE)" }
+          $bin = Join-Path $PWD '.build\native\bin'
+          New-Item -ItemType Directory -Force "$bin\models" | Out-Null
+          foreach ($name in $files) {
+            $source = Join-Path "$deps\out\{app}" $name
+            if ((Get-Item -LiteralPath $source).Length -le 0) { throw "Empty file: $name" }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $bin $name)
+          }
+          # build.ps1 must build the helper from this source, never reuse one.
+          if (Test-Path "$bin\wpods_native.dll") { throw 'wpods_native.dll must not exist yet' }
+
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Check the helper exports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./native/common.ps1
+          Import-Msvc
+          $exports = dumpbin /nologo /exports .build\native\bin\wpods_native.dll | Out-String
+          foreach ($name in 'wpn_mic_test_open', 'wpn_mic_test_read', 'wpn_mic_test_close') {
+            if ($exports -notmatch "\b$name\b") { throw "Missing export $name" }
+          }
+          Get-FileHash dist\WPods-Setup.exe -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: WPods-Setup
+          path: dist/WPods-Setup.exe
+          if-no-files-found: error

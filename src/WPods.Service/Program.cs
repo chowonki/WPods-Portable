@@ -112,33 +112,11 @@ internal static class ServiceSetup
 
     private static string Exe => Environment.ProcessPath!;
 
-#if WPODS_PORTABLE_SERVICE
-    private static string SupportExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-        "WPods Portable Support", "WPods.Service.exe");
-
-    private static bool OwnsRegistration()
-    {
-        using RegistryKey? service = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + Name);
-        return string.Equals(Exe, SupportExe, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(service?.GetValue("ImagePath") as string, $"\"{Exe}\"", StringComparison.OrdinalIgnoreCase);
-    }
-#endif
-
     public static int Install(bool start)
     {
         string bin = $"\"{Exe}\"";
-#if WPODS_PORTABLE_SERVICE
-        // Register only the MSI's fixed Program Files copy and leave it stopped until the user restarts.
-        // 'create' fails atomically if a service appeared after the MSI's launch condition.
-        if (start || !string.Equals(Exe, SupportExe, StringComparison.OrdinalIgnoreCase) || !UsbIpServer.ClientInstalled)
-        {
-            return 1;
-        }
-        int r = Sc("create", Name, "binPath=", bin, "start=", "auto", "obj=", "LocalSystem", "DisplayName=", "WPods Bluetooth Service");
-#else
         bool exists = ServiceController.GetServices().Any(s => s.ServiceName == Name);
         int r = Sc(exists ? "config" : "create", Name, "binPath=", bin, "start=", "auto", "obj=", "LocalSystem", "DisplayName=", "WPods Bluetooth Service");
-#endif
         if (r != 0)
         {
             return r;
@@ -202,27 +180,15 @@ internal static class ServiceSetup
 
     public static int Uninstall()
     {
-#if WPODS_PORTABLE_SERVICE
-        // Rollback can run before registration succeeded. Never touch another installation's service or adapter.
-        if (!OwnsRegistration())
-        {
-            return 0;
-        }
-#endif
         Engine.Uninstalling = true;
         int stopped = Stop(keepAdapter: false);
-#if !WPODS_PORTABLE_SERVICE
         bool exists = ServiceController.GetServices().Any(s => s.ServiceName == Name);
         if (exists && Sc("delete", Name) != 0)
         {
             return 1;
         }
-#endif
         if (stopped != 0)
         {
-#if WPODS_PORTABLE_SERVICE
-            Engine.Uninstalling = false;
-#endif
             return 1;
         }
         // usbip-win2 may stay installed for other devices.
@@ -230,18 +196,8 @@ internal static class ServiceSetup
         // The state stays while an adapter could not be given back: --restore-native needs it.
         if (!Engine.RestoreNative())
         {
-#if WPODS_PORTABLE_SERVICE
-            Engine.Uninstalling = false;
-#endif
             return 1;
         }
-#if WPODS_PORTABLE_SERVICE
-        if (!OwnsRegistration() || Sc("delete", Name) != 0)
-        {
-            Engine.Uninstalling = false;
-            return 1;
-        }
-#endif
         Registry.LocalMachine.DeleteSubKeyTree(RadioDriver.StateKey, throwOnMissingSubKey: false);
         return 0;
     }
@@ -267,11 +223,7 @@ internal static class ServiceSetup
 
     private static int Sc(params string[] args)
     {
-#if WPODS_PORTABLE_SERVICE
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-#else
         var psi = new ProcessStartInfo("sc.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-#endif
         foreach (string a in args)
         {
             psi.ArgumentList.Add(a);

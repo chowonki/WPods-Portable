@@ -332,8 +332,7 @@ internal sealed partial class TrayApp
             _ => (Text("hearing.mediaAssist"), "media-assist"),
         };
         AapSession? session = _connections.Session;
-        ulong output = AppPaths.Standalone ? _connections.LinkedOutput : session?.Address ?? 0;
-        if (setting != "mixer" && session is null && !(setting == "lowLatency" && output != 0))
+        if (setting != "mixer" && session is null)
         {
             return Fail(title, Text("osd.notConnected"));
         }
@@ -349,7 +348,7 @@ internal sealed partial class TrayApp
         {
             return Fail(title, Text("hearing.setup"));
         }
-        HostSettings host = output == 0 ? HostSettings.Default : _settings.Get(output);
+        HostSettings host = session is null ? HostSettings.Default : _settings.Get(session.Address);
         bool? current = setting switch
         {
             "mixer" => _settings.Mixer.Enabled,
@@ -389,8 +388,8 @@ internal sealed partial class TrayApp
                 ok = true;
                 break;
             case "lowLatency":
-                ok = await ApplyHostSettingsAsync(output, h => h with { LowLatency = on }, toast: false);
-                SendHostSettings(output);
+                ok = await ApplyHostSettingsAsync(session!.Address, h => h with { LowLatency = on }, toast: false);
+                SendHostSettings(session.Address);
                 failure = on ? "toast.lowLatencyFailed" : failure;
                 break;
             case "lowLatencyMic":
@@ -419,22 +418,17 @@ internal sealed partial class TrayApp
     private async Task<Outcome> ConnectionAsync(List<string> group, Action<OsdItem> pending)
     {
         AapSession? session = _connections.Session;
-        ulong active = AppPaths.Standalone ? _connections.LinkedOutput : session?.Address ?? 0;
-        bool connect = group.Count == 2 ? active == 0 : group[0] == "connection.on";
-        ulong address = active == 0 ? _settings.LastUsed : active;
-        if (AppPaths.Standalone && Find(address) is null)
-        {
-            address = _devices.FirstOrDefault()?.Address ?? 0;
-        }
+        bool connect = group.Count == 2 ? session is null : group[0] == "connection.on";
+        ulong address = session?.Address ?? _settings.LastUsed;
         string title = Find(address)?.Name is { Length: > 0 } name ? name : Text("app.name");
         var done = new OsdItem("bluetooth", title, Text(connect ? "status.connected" : "status.notConnected"), connect ? "on" : "off");
         // Disconnect during a connect cancels it, like the home page's Cancel.
-        if (!connect && active == 0 && _connecting.Contains(address))
+        if (!connect && session is null && _connecting.Contains(address))
         {
             Cancel(address);
             return new Outcome(done, Sounds.Cue.Off);
         }
-        if (connect == (active != 0))
+        if (connect == (session is not null))
         {
             return new Outcome(done, null);
         }
@@ -460,8 +454,7 @@ internal sealed partial class TrayApp
             return Fail(title, Text("toast." + failure));
         }
         // Cancelled from the home page or by a Disconnect hotkey.
-        bool connected = AppPaths.Standalone ? Find(address)?.LinkUp == true : _connections.Session?.Address == address;
-        return connected ? new Outcome(done, Sounds.Cue.On) : new Outcome(done with { Detail = Text("status.notConnected"), Tone = "off" }, null);
+        return _connections.Session?.Address == address ? new Outcome(done, Sounds.Cue.On) : new Outcome(done with { Detail = Text("status.notConnected"), Tone = "off" }, null);
     }
 
     private void ToggleMainFromHotkey()
@@ -533,8 +526,7 @@ internal sealed partial class TrayApp
 
     private void SetHotkey(string action, Shortcut? shortcut)
     {
-        // Preserve assignments that are only active when the service is available.
-        var bindings = Hotkeys.Effective(_settings.Hotkeys);
+        var bindings = new Dictionary<string, Shortcut>(_hotkeys.Bindings);
         if (shortcut is { } s)
         {
             bindings[action] = s;

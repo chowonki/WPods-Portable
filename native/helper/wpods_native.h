@@ -53,9 +53,6 @@ void __stdcall wpn_media_forget(void);
 // the present BTHENUM\DEV_<address> devnode; A2DP and Hands-Free endpoints share it), 0 if not or
 // if there is no default render endpoint, negative HRESULT on error.
 int32_t __stdcall wpn_audio_is_default_output(uint64_t btAddress);
-// Same check, returning an owned IAudioEndpointVolume for that exact endpoint on 1 (caller must Release).
-// *volume is NULL on a mismatch (0) or error (negative HRESULT).
-int32_t __stdcall wpn_audio_open_default_volume(uint64_t btAddress, void** volume);
 // Returns 1 if an app records from the paired Classic BT device's mic (an active audio session on a
 // capture endpoint with its container ID: only Hands-Free has one), 0 if not or if there is no such
 // endpoint, negative HRESULT on error. Synchronous, call off the UI thread.
@@ -109,8 +106,6 @@ int32_t __stdcall wpn_mixer_enum_devices(const uint64_t* pairs, uint32_t pairCou
                                          void* ctx);
 // Plays to the paired device with this address (0 = none). S_OK does not mean found: the engine looks it up.
 int32_t __stdcall wpn_mixer_set_target(uint64_t btAddress);
-// Keep the A2DP stream awake while this pair is the mixer target, even when no sources are picked. 0 turns it off.
-int32_t __stdcall wpn_mixer_set_keepalive(uint64_t btAddress);
 // Adds a source by endpoint ID (render endpoints are captured by loopback) or updates its gain (linear, 0..1).
 int32_t __stdcall wpn_mixer_set_source(const wchar_t* id, float gain);
 // Removes a source; S_FALSE if it was not added. Returns HRESULT.
@@ -131,13 +126,14 @@ int32_t __stdcall wpn_loopback_read(void* capture, float* out, uint32_t capacity
 // Stops and frees it; NULL is ignored.
 void __stdcall wpn_loopback_close(void* capture);
 
-// Mic test on one MTA thread. Only an active capture ID from wpn_mixer_enum_devices is accepted.
-// Opens that Windows endpoint in shared mode, including for the WPods virtual mic. Returns HRESULT.
+// Microphone test capture (mixer.cpp): the active capture endpoint with this ID (as wpn_mixer_enum_devices lists it,
+// the WPods virtual mic included), opened in shared mode. Never the default device, a render endpoint or a loopback.
+// Returns HRESULT. Independent of wpn_mixer_init; one thread at a time per capture.
 int32_t __stdcall wpn_mic_test_open(const wchar_t* id, void** capture);
-// Mono 48 kHz signed PCM16. Returns samples written (up to capacity), 0 on timeout or a negative HRESULT.
-// timeoutMs must be finite. Call again to read subsequent packets.
+// Mono 48 kHz signed PCM16. Waits up to timeoutMs (not INFINITE) for a packet; returns the samples written to out (at
+// most capacity; 0 = none came), or a negative HRESULT when the stream failed (close it). Call again for the next ones.
 int32_t __stdcall wpn_mic_test_read(void* capture, int16_t* out, uint32_t capacity, uint32_t timeoutMs);
-// Stops and releases the input. NULL is ignored.
+// Stops and frees it; NULL is ignored.
 void __stdcall wpn_mic_test_close(void* capture);
 
 // ---- LC3 codec (lc3.cpp, Google's liblc3) ----

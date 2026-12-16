@@ -64,8 +64,7 @@ internal sealed class Hotkeys
     /// <summary>The bound actions and their shortcuts, as last applied.</summary>
     public IReadOnlyDictionary<string, Shortcut> Bindings => _bindings;
 
-    public static bool IsAction(string? name) => name is not null && Known.Contains(name)
-        && (!AppPaths.Standalone || SettingOf(name) is "window" or "connection" or "mixer" or "lowLatency");
+    public static bool IsAction(string? name) => name is not null && Known.Contains(name);
 
     /// <summary>The stored bindings, or the defaults while the user never changed one; unknown actions are left out.</summary>
     public static Dictionary<string, Shortcut> Effective(HotkeyConfig config)
@@ -101,10 +100,6 @@ internal sealed class Hotkeys
 
     public void Apply(IReadOnlyDictionary<string, Shortcut> bindings)
     {
-        if (AppPaths.Standalone)
-        {
-            bindings = bindings.Where(kv => IsAction(kv.Key)).ToDictionary();
-        }
         UnregisterAll();
         _bindings = bindings;
         _actionsByShortcut.Clear();

@@ -11,8 +11,6 @@ export type Batteries = {
 export type Ear = 'inEar' | 'out' | 'inCase' | 'disconnected' | null;
 export type EarState = { left: Ear; right: Ear };
 export type Art = 'pro' | 'airpods4' | 'airpods' | 'max';
-// An anonymous broadcast has no device id and must never be joined to a saved pair.
-export type Estimate = { model: string; art: Art; batteries: Batteries };
 export type Capability =
   | 'listeningMode'
   | 'adaptive'
@@ -209,7 +207,14 @@ export type MicTest = {
   durationMs: number;
   peakDb: number;
   maxDb: number;
-  error: '' | 'unavailable' | 'permission' | 'capture' | 'silent' | 'playback' | 'tooShort';
+  error:
+    | ''
+    | 'unavailable'
+    | 'permission'
+    | 'capture'
+    | 'silent'
+    | 'playback'
+    | 'tooShort';
 };
 
 export type HotkeyAction =
@@ -266,11 +271,6 @@ type CommonMessage =
 
 type MainInit = { type: 'init' } & Labels &
   Prefs & {
-    portable?: boolean;
-    standalone?: boolean;
-    setupAvailable?: boolean;
-    linkedOutput?: DeviceId | null;
-    estimates?: Estimate[];
     languages: Language[];
     language: string;
     windowsLanguageName: string;
@@ -294,13 +294,7 @@ type MainInit = { type: 'init' } & Labels &
 export type HostToMain =
   | CommonMessage
   | MainInit
-  | {
-      type: 'devices';
-      devices: Device[];
-      attached: DeviceId | null;
-      linkedOutput?: DeviceId | null;
-      estimates?: Estimate[];
-    }
+  | { type: 'devices'; devices: Device[]; attached: DeviceId | null }
   | { type: 'state'; state: State | null }
   | { type: 'battery'; battery: Batteries }
   | { type: 'ear'; ear: EarState }
@@ -335,7 +329,14 @@ export type HostToPopup =
 export type MainToHost =
   | { type: 'ready'; page: 'main' }
   | { type: 'micTestRecord'; id: string }
-  | { type: 'micTestStop' | 'micTestPlay' | 'micTestClear' | 'micTestRefresh' | 'micTestPrivacy' }
+  | {
+      type:
+        | 'micTestStop'
+        | 'micTestPlay'
+        | 'micTestClear'
+        | 'micTestRefresh'
+        | 'micTestPrivacy';
+    }
   | { type: 'connect' | 'cancel' | 'disconnect' | 'reconnect'; id: DeviceId }
   | { type: 'setListeningMode'; mode: ListeningMode }
   | { type: 'setToggle'; name: ToggleName; value: boolean }
@@ -389,8 +390,6 @@ export type MainToHost =
   | {
       type:
         | 'openBluetoothSettings'
-        | 'openSetup'
-        | 'useBasicMode'
         | 'retryBluetooth'
         | 'checkUpdate'
         | 'updateNow'
@@ -402,7 +401,6 @@ export type MainToHost =
         | 'restartWindows'
         | 'minimize'
         | 'close'
-        | 'quit'
         | 'beginDrag';
     };
 
